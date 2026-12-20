@@ -2,6 +2,7 @@ build/
 .buildozer/
 bin/
 dist/
+dist_build/
 __pycache__/
 *.pyc
 *.pyo

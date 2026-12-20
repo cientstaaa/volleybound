@@ -115,7 +115,7 @@ def _carregar_com_cor(caminho, largura, altura, cor_time):
 
 
 class Jogador:
-    def __init__(self, x, y, tom, teclas, lado, rotulo="CPU"):
+    def __init__(self, x, y, tom, teclas, lado, rotulo="CPU", papel=None):
         self.x = x
         self.y = y
         self.largura = FRAME_LARGURA
@@ -131,6 +131,9 @@ class Jogador:
         self.teclas = teclas
         self.lado = lado
         self.rotulo = rotulo
+        self.papel = papel  # "ponteiro", "central", "levantador" ou None (2v2)
+        self.ultimo_tipo_levantamento = None
+        self.jogada_planejada = None  # decidida antes do 2o toque para sincronizar pulo do Central
 
         # O personagem olha para a rede: time esquerda → olha direita; time direita → olha esquerda
         self._virado_direita = (lado == "esquerda")
@@ -487,7 +490,16 @@ class Jogador:
 
             # Space/RShift no ar -> toque no ar (levantamento)
             if bloquear_apertado_este_frame and not self.atacando and not self.bloqueando:
-                self._ativar_toque("toque_ar", frames=40)
+                if self.papel is not None:
+                    para_rede = (
+                        (self.lado == "esquerda" and teclas_pressionadas[self.teclas["direita"]]) or
+                        (self.lado == "direita"  and teclas_pressionadas[self.teclas["esquerda"]])
+                    )
+                    tipo_set = "toque_rapido" if para_rede else "toque_alto"
+                    self.ultimo_tipo_levantamento = "central" if para_rede else "ponteiro"
+                    self._ativar_toque(tipo_set, frames=40)
+                else:
+                    self._ativar_toque("toque_ar", frames=40)
 
         self._pular_pressionado_antes    = pular_pressionado_agora
         self._peixinho_pressionado_antes = recepcao_pressionada_agora
@@ -529,7 +541,7 @@ class Jogador:
     # Atualização da IA (CPU)
     # -----------------------------------------------------------------------
     def atualizar_ia(self, bola, largura_tela, altura_chao, e_o_ativo=True, x_cobertura=None,
-                      dificuldade=0.7, numero_toque_estimado=None):
+                      dificuldade=0.7, numero_toque_estimado=None, tipo_levantamento_forcado=None):
         self.vel_x = 0
         meio = largura_tela // 2
 
@@ -546,21 +558,38 @@ class Jogador:
             )
 
             if not bola_no_meu_lado:
-                # Bola no lado adversario: posicao de espera no centro do proprio campo
-                # Evita que o fundo corra ate a rede apos atacar
-                if self.lado == "esquerda":
+                # Bola no lado adversario: posicao de espera na propria posicao base
+                if self.papel is not None:
+                    alvo_x = self.x_inicial + self.largura // 2
+                elif self.lado == "esquerda":
                     alvo_x = meio // 2
                 else:
                     alvo_x = meio + (largura_tela - meio) // 2
             else:
                 alvo_x = _prever_pouso_x(bola, altura_chao)
-                # Levantador (frente, posicao_idx==0): limita ao setor frontal da quadra
-                # para nao perseguir bola no fundo e abandonar o ponto de levantamento
-                if getattr(self, 'posicao_idx', 1) == 0:
-                    if self.lado == "esquerda":
-                        alvo_x = max(min(alvo_x, meio - 55), meio - 290)
-                    else:
-                        alvo_x = min(max(alvo_x, meio + 55), meio + 290)
+                if self.papel is None:
+                    # Legado 2v2: Levantador (frente, posicao_idx==0) limita ao setor frontal
+                    if getattr(self, 'posicao_idx', 1) == 0:
+                        if self.lado == "esquerda":
+                            alvo_x = max(min(alvo_x, meio - 55), meio - 290)
+                        else:
+                            alvo_x = min(max(alvo_x, meio + 55), meio + 290)
+                else:
+                    # 3v3 com papeis definidos:
+                    # No ataque (3o toque) ou bola de segunda (2o), posiciona levemente atras da bola
+                    if numero_toque_estimado == 3:
+                        dir_rede = 1 if self.lado == "esquerda" else -1
+                        alvo_x -= 16 * dir_rede
+                    elif numero_toque_estimado == 2 and self.papel == "levantador":
+                        dir_rede = 1 if self.lado == "esquerda" else -1
+                        alvo_x -= 10 * dir_rede
+                    if self.papel == "central" and numero_toque_estimado == 3:
+                        # Central ataca bem colado com a rede
+                        dist_max_c = 135 if not self.no_chao else 175
+                        if self.lado == "esquerda":
+                            alvo_x = max(min(alvo_x, meio - 70), meio - dist_max_c)
+                        else:
+                            alvo_x = min(max(alvo_x, meio + 70), meio + dist_max_c)
 
             distancia = alvo_x - centro_jogador
 
@@ -573,9 +602,8 @@ class Jogador:
                 self.x   += movimento
                 self.vel_x = movimento
 
-            perto_o_suficiente = abs(distancia) < self.hitbox_largura // 2 + 40
+            perto_o_suficiente = abs(distancia) < self.hitbox_largura // 2 + 45
             bola_na_altura_de_pulo = bola.y > self.hitbox_y - 30
-            # bola_no_meu_lado ja calculado acima
 
             saque_viagem_incoming = (
                 abs(bola.vel_x) > 8 and abs(bola.vel_y) < 6 and
@@ -590,30 +618,53 @@ class Jogador:
             perto_rede = self._perto_da_rede(largura_tela)
             pode_atacar = numero_toque_estimado is not None and numero_toque_estimado >= 2
 
-            bola_descendo      = bola.vel_y > 1          # bola claramente caindo
-            bola_baixa         = bola.y > altura_chao * 0.40  # bola abaixo de 40% da altura
-            bola_na_altura_pulo = bola.y > self.hitbox_y - 40  # bola proxima ao topo da hitbox
+            # Central pula no tempo mais rapido para pegar a bola veloz na rede
+            limiar_descida = -4.0 if (self.papel == "central" and numero_toque_estimado == 3) else 1.0
+            bola_descendo  = bola.vel_y > limiar_descida
+
+            def _escolher_toque_levantamento():
+                if self.papel == "levantador":
+                    jogada = tipo_levantamento_forcado or self.jogada_planejada
+                    if jogada == "segunda" or (jogada is None and random.random() < 0.15):
+                        self.atacando = True
+                        self.ultimo_tipo_levantamento = None
+                        self._ativar_toque("ataque", frames=35)
+                        return
+                    if jogada in ("ponteiro", "central"):
+                        escolha = jogada
+                    else:
+                        escolha = "central" if random.random() < 0.45 else "ponteiro"
+                    self.ultimo_tipo_levantamento = escolha
+                    tipo_set = "toque_rapido" if escolha == "central" else "toque_alto"
+                    self._ativar_toque(tipo_set, frames=50)
+                elif self.papel is not None:
+                    self.ultimo_tipo_levantamento = "ponteiro"
+                    self._ativar_toque("toque_alto", frames=50)
+                else:
+                    self._ativar_toque("toque_ar", frames=30)
 
             if perto_o_suficiente and bola_no_meu_lado:
                 if self.no_chao:
-                    # Bloqueio desativado: bots nao bloqueiam, usam toque_ar/recepcao.
                     if pode_atacar:
-                        bola_muito_baixa = bola.y > altura_chao * 0.78
+                        bola_muito_baixa = bola.y > altura_chao * 0.80
                         if bola_descendo and not bola_muito_baixa:
                             self.vel_y = self.forca_pulo
                             self.no_chao = False
                             self.atacando   = False
                             self.bloqueando = False
-                            # 3o toque: sempre ataca. 2o toque: sempre levanta
                             if numero_toque_estimado == 3:
                                 self.atacando = True
-                                self._ativar_toque("ataque", frames=30)
+                                self._ativar_toque("ataque", frames=35)
                             else:
-                                self._ativar_toque("toque_ar", frames=30)
+                                _escolher_toque_levantamento()
                         elif bola_muito_baixa:
-                            self._ativar_toque("recepcao", frames=20)
-                            self.timer_toque = 8
-                        # else: bola ainda subindo -> apenas se posiciona
+                            if self.papel == "levantador" and numero_toque_estimado == 2:
+                                _escolher_toque_levantamento()
+                            else:
+                                self._ativar_toque("recepcao", frames=20)
+                                self.timer_toque = 8
+                        elif self.papel == "levantador" and numero_toque_estimado == 2 and bola.y > self.hitbox_y - 25:
+                            _escolher_toque_levantamento()
                     else:
                         # 1o toque: recepcao no chao
                         self._ativar_toque("recepcao", frames=45)
@@ -621,13 +672,12 @@ class Jogador:
                 else:
                     # No ar: ativa toque se ainda nao ativou
                     if not self.pode_tocar:
-                        # 3o toque: sempre ataca; 2o toque: sempre levanta
                         if numero_toque_estimado == 3:
                             self.atacando = True
                             self.bloqueando = False
-                            self._ativar_toque("ataque", frames=30)
+                            self._ativar_toque("ataque", frames=35)
                         elif not self.atacando and not self.bloqueando:
-                            self._ativar_toque("toque_ar", frames=30)
+                            _escolher_toque_levantamento()
         else:
             # Em cobertura: nao toca a bola.
             # Reseta pode_tocar enquanto no chao para limpar residuos de ativacoes anteriores.
@@ -677,17 +727,17 @@ class Jogador:
     # -----------------------------------------------------------------------
     # Desenho
     # -----------------------------------------------------------------------
-    def desenhar(self, tela):
+    def desenhar(self, tela, camera_x=0, camera_y=0):
         sprite = self._sprite_atual()
-        tela.blit(sprite, (self.x, self.y))
+        tela.blit(sprite, (self.x - camera_x, self.y - camera_y))
 
         fonte = _obter_fonte()
-        cor_rotulo = (255, 255, 255) if self.rotulo == "CPU" else (255, 255, 0)
+        cor_rotulo = (255, 255, 255) if self.teclas is None else (255, 255, 0)
         texto = fonte.render(self.rotulo, True, cor_rotulo)
         fundo = pygame.Surface((texto.get_width() + 6, texto.get_height() + 2))
         fundo.set_alpha(140)
         fundo.fill((0, 0, 0))
-        pos_x = self.x + self.largura // 2 - texto.get_width() // 2
-        pos_y = self.y - 22
+        pos_x = self.x - camera_x + self.largura // 2 - texto.get_width() // 2
+        pos_y = self.y - camera_y - 22
         tela.blit(fundo, (pos_x - 3, pos_y - 1))
         tela.blit(texto, (pos_x, pos_y))

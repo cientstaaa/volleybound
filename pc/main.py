@@ -8,7 +8,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."
 import pygame
 from constantes import LARGURA, ALTURA, BRANCO, FPS
 from bola import Bola
-from jogador import Jogador, _carregar_com_cor
+from jogador import Jogador, _carregar_com_cor, _prever_pouso_x
 
 # Ao rodar como executavel PyInstaller, muda o diretorio para _internal/
 # onde os assets foram empacotados, mantendo todos os caminhos relativos funcionando
@@ -46,25 +46,70 @@ CHANCE_SAQUE_VIAGEM_CPU = 0.3  # 30% de chance do CPU optar pelo saque de viagem
 PAUSA_PONTO_FRAMES = 45  # ~0.75s de pausa depois de marcar ponto, antes do próximo saque
 CARGA_MINIMA_EFETIVA = 0.35  # piso de força: mesmo soltando rápido, o saque sempre cruza a rede
 SAQUE_VIAGEM_LIMIAR = 35  # frames segurando o botão pra virar saque de viagem (em vez do padrão)
-SAQUE_VIAGEM_TOSS_VEL_Y = -15  # força do "toss" da bola pra cima, no saque de viagem
+SAQUE_VIAGEM_TOSS_VEL_Y = -13.0  # força base do "toss" da bola pra cima, no saque de viagem
 
 teclas_j1 = {"esquerda": pygame.K_a, "direita": pygame.K_d, "pular": pygame.K_w, "bloquear": pygame.K_SPACE, "recepcao": pygame.K_s, "peixinho": pygame.K_q}
 teclas_j2 = {"esquerda": pygame.K_LEFT, "direita": pygame.K_RIGHT, "pular": pygame.K_UP, "bloquear": pygame.K_RSHIFT, "recepcao": pygame.K_DOWN, "peixinho": pygame.K_RCTRL}
 
-REDE_X = LARGURA // 2 - 5
-REDE_Y = ALTURA - 200
-REDE_LARGURA = 10
-REDE_ALTURA = 100
+MUNDO_LARGURA = 2300   # esticado horizontalmente (espaco para 3 jogadores por lado)
+MUNDO_ALTURA  = 690    # zoom 1.15x vertical (600 * 1.15) - menos perto, mostra mais cenario
+CHAO_Y        = 542    # linha do chao no meio da faixa da quadra (pes dentro da quadra)
+CAMERA_X_MAX  = MUNDO_LARGURA - LARGURA
+CAMERA_Y_MAX  = MUNDO_ALTURA - ALTURA
+CAMERA_SUAVIZACAO = 0.12
+camera_x = CAMERA_X_MAX / 2
+camera_y = float(CAMERA_Y_MAX)
 
-CAMPO_MARGEM = 40  # distância das paredes até a linha de fundo da quadra
-CAMPO_X_MIN = CAMPO_MARGEM
-CAMPO_X_MAX = LARGURA - CAMPO_MARGEM
+def atualizar_camera(alvo_x, alvo_y=None, instantaneo=False):
+    global camera_x, camera_y
+    desejado_x = max(0.0, min(float(CAMERA_X_MAX), alvo_x - LARGURA / 2))
+    if alvo_y is None:
+        desejado_y = float(CAMERA_Y_MAX)
+    else:
+        desejado_y = max(0.0, min(float(CAMERA_Y_MAX), alvo_y - 200))
+    if instantaneo:
+        camera_x = desejado_x
+        camera_y = desejado_y
+    else:
+        camera_x += (desejado_x - camera_x) * CAMERA_SUAVIZACAO
+        camera_y += (desejado_y - camera_y) * CAMERA_SUAVIZACAO
+
+REDE_X = MUNDO_LARGURA // 2 - 4   # 1146..1162 (alinhado ao poste da rede em 2300px)
+REDE_Y = 452
+REDE_LARGURA = 16
+REDE_ALTURA = CHAO_Y - REDE_Y     # 90px (do topo da fita ate CHAO_Y)
+
+CAMPO_X_MIN = 495                 # linha lateral esquerda na altura CHAO_Y (Praia, Ginasio, Aeroporto)
+CAMPO_X_MAX = 1815                # linha lateral direita na altura CHAO_Y
+
+# Quadras com desenho de linha lateral diferente do padrão
+LIMITES_QUADRA = {
+    "praca_dia":   (588, 1718),
+    "praca_noite": (588, 1718),
+}
+
+def limites_campo_atual():
+    return LIMITES_QUADRA.get(QUADRAS_DISPONIVEIS[quadra_idx], (CAMPO_X_MIN, CAMPO_X_MAX))
+
+PAPEIS_POSICAO = ["ponteiro", "central", "levantador"]
+NOMES_PAPEIS = {
+    "ponteiro":   "Ponteiro",
+    "central":    "Central",
+    "levantador": "Levantador",
+}
+ROTULOS_PAPEL = {
+    "ponteiro":   "PON",
+    "central":    "CEN",
+    "levantador": "LEV",
+}
 
 config_slots = [
-    {"time": "esquerda", "posicao": 0, "ocupante": "Player 1"},
-    {"time": "esquerda", "posicao": 1, "ocupante": "CPU"},
-    {"time": "direita", "posicao": 0, "ocupante": "CPU"},
-    {"time": "direita", "posicao": 1, "ocupante": "CPU"},
+    {"time": "esquerda", "posicao": 0, "papel": "ponteiro",   "ocupante": "Player 1"},
+    {"time": "esquerda", "posicao": 1, "papel": "central",    "ocupante": "CPU"},
+    {"time": "esquerda", "posicao": 2, "papel": "levantador", "ocupante": "CPU"},
+    {"time": "direita",  "posicao": 0, "papel": "ponteiro",   "ocupante": "CPU"},
+    {"time": "direita",  "posicao": 1, "papel": "central",    "ocupante": "CPU"},
+    {"time": "direita",  "posicao": 2, "papel": "levantador", "ocupante": "CPU"},
 ]
 slot_selecionado = 0
 OPCOES_OCUPANTE = ["CPU", "Player 1", "Player 2"]
@@ -115,12 +160,25 @@ DIFICULDADES_RODADA = [0.55, 0.8, 1.0]  # fácil -> difícil, uma por rodada
 
 roster_torneio_atual = []  # preenchido por sortear_torneio() a cada novo torneio
 
-# Indices de rotacao de posicao frente/fundo por time (atualizados a cada side-out)
+# Indices de rotacao de posicao por time (atualizados a cada side-out)
 rotacao_formacao_esquerda = 0
 rotacao_formacao_direita  = 0
+times_trocados_lado = False
 
 modo_torneio = False
 torneio_rodada = 0
+
+TREINO_OPCOES = [
+    ("saque",  "Saque",  "Treine saque normal e saque viagem"),
+    ("ataque", "Ataque", "Bola saltando perto da rede para cortar"),
+    ("defesa", "Defesa", "Defenda bolas vindas do outro lado"),
+]
+modo_treino = False
+treino_opcao = 0
+treino_tipo = "saque"
+treino_timer_espera = 0
+treino_feedback = ""
+treino_defendeu = False
 
 def sortear_torneio():
     """Sorteia 3 adversários diferentes entre si e diferentes da cor do jogador."""
@@ -161,11 +219,19 @@ def preparar_rodada_torneio():
         if slot["time"] == "direita":
             slot["ocupante"] = "CPU"
 
+CFG_JOG_Y_BASE = 155
+CFG_JOG_ESPACO = 74
+CFG_JOG_ALT    = 54
+
+def slot_card_rect(pos):
+    return pygame.Rect(LARGURA // 2 - 290, CFG_JOG_Y_BASE + pos * CFG_JOG_ESPACO, 580, CFG_JOG_ALT)
+
 def slots_navegaveis():
-    """Índices de config_slots que podem ser editados na tela atual (no torneio, só o próprio time)."""
-    if modo_torneio:
-        return [i for i, s in enumerate(config_slots) if s["time"] == "esquerda"]
-    return list(range(len(config_slots)))
+    """Índices de config_slots que podem ser editados (Levantador é fixo como CPU)."""
+    return [
+        i for i, s in enumerate(config_slots)
+        if s["papel"] != "levantador" and (not modo_torneio or s["time"] == "esquerda")
+    ]
 
 _cache_previews = {}
 
@@ -207,11 +273,13 @@ def novo_jogo():
     global placar_esquerda, placar_direita, sets_esquerda, sets_direita
     global lado_atual, toques_lado_atual
     global servidor_idx_esquerda, servidor_idx_direita, lado_sacando_atual
-    global posicoes_x_esquerda_base, posicoes_x_direita_base
+    global posicoes_x_esquerda_base, posicoes_x_direita_base, times_trocados_lado
 
-    posicoes_x_esquerda = [100, 300]
-    posicoes_x_direita = [LARGURA - 380, LARGURA - 100]  # frente perto rede, fundo longe (280px gap)
-    # Salva as posicoes base para reposicionar corretamente apos rotacoes
+    campo_min, campo_max = limites_campo_atual()
+    # Esquerda: [0]=fundo, [1]=meio, [2]=frente | Direita: [0]=frente, [1]=meio, [2]=fundo
+    posicoes_x_esquerda = [campo_min + 45, REDE_X - 285, REDE_X - 200]
+    posicoes_x_direita  = [REDE_X + REDE_LARGURA + 104, REDE_X + REDE_LARGURA + 189, campo_max - 140]
+    # Salva as posicoes base para reposicionar corretamente apos rotacoes e troca de lado
     posicoes_x_esquerda_base = posicoes_x_esquerda[:]
     posicoes_x_direita_base  = posicoes_x_direita[:]
 
@@ -221,8 +289,12 @@ def novo_jogo():
     time_esquerda = []
     time_direita = []
 
-    # y inicial: base do sprite encostada no chão (ALTURA - 100)
-    Y_INICIAL = (ALTURA - 100) - 96  # 96 = FRAME_ALTURA
+    # y inicial: base do sprite encostada no chão (CHAO_Y)
+    Y_INICIAL = CHAO_Y - 96  # 96 = FRAME_ALTURA
+
+    # Ordem inicial na quadra: Ponteiro no fundo, Central na frente, Levantador no meio
+    _pos_ini_esq = {0: 0, 1: 2, 2: 1}
+    _pos_ini_dir = {0: 2, 1: 0, 2: 1}
 
     for slot in config_slots:
         teclas = None
@@ -231,19 +303,38 @@ def novo_jogo():
         elif slot["ocupante"] == "Player 2":
             teclas = teclas_j2
 
-        rotulo = "P1" if slot["ocupante"] == "Player 1" else "P2" if slot["ocupante"] == "Player 2" else "CPU"
+        papel = slot["papel"]
+        tag_papel = ROTULOS_PAPEL[papel]
+        if slot["ocupante"] == "Player 1":
+            rotulo = f"P1-{tag_papel}"
+        elif slot["ocupante"] == "Player 2":
+            rotulo = f"P2-{tag_papel}"
+        else:
+            rotulo = tag_papel
 
         if slot["time"] == "esquerda":
-            x = posicoes_x_esquerda[slot["posicao"]]
-            jogador = Jogador(x, Y_INICIAL, cor_esquerda, teclas, "esquerda", rotulo)
+            p_idx = _pos_ini_esq[slot["posicao"]]
+            x = posicoes_x_esquerda[p_idx]
+            jogador = Jogador(x, Y_INICIAL, cor_esquerda, teclas, "esquerda", rotulo, papel=papel)
+            jogador.velocidade = 8
+            jogador.velocidade_deslize = 25
+            jogador.forca_pulo = -10.0
+            jogador.gravidade = 0.36
             jogador.x_inicial = x
             jogador.y_inicial = Y_INICIAL
+            jogador.posicao_idx = p_idx
             time_esquerda.append(jogador)
         else:
-            x = posicoes_x_direita[slot["posicao"]]
-            jogador = Jogador(x, Y_INICIAL, cor_direita, teclas, "direita", rotulo)
+            p_idx = _pos_ini_dir[slot["posicao"]]
+            x = posicoes_x_direita[p_idx]
+            jogador = Jogador(x, Y_INICIAL, cor_direita, teclas, "direita", rotulo, papel=papel)
+            jogador.velocidade = 8
+            jogador.velocidade_deslize = 25
+            jogador.forca_pulo = -10.0
+            jogador.gravidade = 0.36
             jogador.x_inicial = x
             jogador.y_inicial = Y_INICIAL
+            jogador.posicao_idx = p_idx
             time_direita.append(jogador)
 
     placar_esquerda = 0
@@ -255,19 +346,10 @@ def novo_jogo():
     servidor_idx_esquerda = 0
     servidor_idx_direita = 0
     lado_sacando_atual = None  # nenhum time sacando ainda (inicio de jogo)
+    times_trocados_lado = False
 
-    # Indice de rotacao de posicao (0 = formacao inicial; avanca a cada side-out)
-    # Para esquerda: idx 0 -> jogador[0]=fundo, jogador[1]=frente
-    #               idx 1 -> jogador[0]=frente, jogador[1]=fundo
-    # Para direita: espelhado (posicao 0 = frente, posicao 1 = fundo)
     rotacao_formacao_esquerda = 0
     rotacao_formacao_direita  = 0
-
-    # Marca o indice de posicao de cada jogador no time (0 ou 1)
-    for i, j in enumerate(time_esquerda):
-        j.posicao_idx = i
-    for i, j in enumerate(time_direita):
-        j.posicao_idx = i
 
 def iniciar_saque(lado_do_saque):
     """Prepara o próximo saque: reposiciona todos os jogadores nas posições iniciais
@@ -280,31 +362,20 @@ def iniciar_saque(lado_do_saque):
     global rotacao_formacao_esquerda, rotacao_formacao_direita
     global posicoes_x_esquerda_base, posicoes_x_direita_base
 
-    # Rotacao: se o time que vai sacar e DIFERENTE do que estava sacando antes
-    # (side-out), avanca o indice — o proximo jogador da fila passa a sacar
-    # E as posicoes de frente/fundo tambem rotacionam
+    # Rotacao de quadra dos 3 jogadores: no side-out, os 3 giram pelas posicoes
+    # (fundo -> meio -> frente -> fundo), e quem passa pro fundo assume o saque.
     if lado_sacando_atual is not None and lado_sacando_atual != lado_do_saque:
         if lado_do_saque == "esquerda":
-            servidor_idx_esquerda = (servidor_idx_esquerda + 1) % len(time_esquerda)
-            rotacao_formacao_esquerda = (rotacao_formacao_esquerda + 1) % len(time_esquerda)
-            # Atualiza posicao_idx de cada jogador do time esquerda
-            for i, j in enumerate(time_esquerda):
-                j.posicao_idx = (i + rotacao_formacao_esquerda) % len(time_esquerda)
-            # Atualiza x_inicial com base no novo papel (frente/fundo)
-            # Esquerda: posicao_idx 1 = frente (pos base [1]=300), 0 = fundo (pos base [0]=100)
             for j in time_esquerda:
-                j.x_inicial = posicoes_x_esquerda_base[j.posicao_idx % 2]
+                j.posicao_idx = (j.posicao_idx + 1) % len(time_esquerda)
+                j.x_inicial = posicoes_x_esquerda_base[j.posicao_idx]
         else:
-            servidor_idx_direita = (servidor_idx_direita + 1) % len(time_direita)
-            rotacao_formacao_direita = (rotacao_formacao_direita + 1) % len(time_direita)
-            for i, j in enumerate(time_direita):
-                j.posicao_idx = (i + rotacao_formacao_direita) % len(time_direita)
-            # Direita: posicao_idx 0 = frente (pos base [0]=LARGURA-340), 1 = fundo (pos base [1]=LARGURA-140)
             for j in time_direita:
-                j.x_inicial = posicoes_x_direita_base[j.posicao_idx % 2]
+                j.posicao_idx = (j.posicao_idx + 1) % len(time_direita)
+                j.x_inicial = posicoes_x_direita_base[j.posicao_idx]
     lado_sacando_atual = lado_do_saque
 
-    # Todos os jogadores voltam pra posição inicial, não só quem vai sacar
+    # Todos os jogadores voltam pra posição inicial e limpam estado
     for jogador in time_esquerda + time_direita:
         jogador.x = jogador.x_inicial
         jogador.y = jogador.y_inicial
@@ -312,32 +383,52 @@ def iniciar_saque(lado_do_saque):
         jogador.vel_y = 0
         jogador.no_chao = True
         jogador.atacando = False
+        jogador.bloqueando = False
+        jogador.mergulhando = False
+        jogador.deslizando = False
+        jogador.tempo_recuperacao = 0
+        jogador.pode_tocar = False
+        jogador.tipo_toque_ativo = None
+        jogador.ultimo_tipo_levantamento = None
+        jogador.jogada_planejada = None
         jogador.timer_corte = 0
 
     time = time_esquerda if lado_do_saque == "esquerda" else time_direita
-    idx = servidor_idx_esquerda if lado_do_saque == "esquerda" else servidor_idx_direita
-    servidor = time[idx]
+    pos_fundo = 0 if lado_do_saque == "esquerda" else len(time) - 1
+    servidor = next((j for j in time if j.posicao_idx == pos_fundo), time[0])
 
-    # Posiciona o sacador na ponta de trás da própria quadra (longe da rede)
-    MARGEM_FUNDO = 20
+    # Posiciona o sacador atrás da linha de fundo da própria quadra
+    campo_min, campo_max = limites_campo_atual()
+    MARGEM_FUNDO = 140
     if lado_do_saque == "esquerda":
-        servidor.x = MARGEM_FUNDO
+        servidor.x = campo_min - servidor.largura - MARGEM_FUNDO
     else:
-        servidor.x = LARGURA - MARGEM_FUNDO - servidor.largura
-    servidor.y = (ALTURA - 100) - servidor.altura
+        servidor.x = campo_max + MARGEM_FUNDO
+    servidor.y = CHAO_Y - servidor.altura
     servidor.vel_x = 0
     servidor.vel_y = 0
     servidor.no_chao = True
 
-    # Bola começa na altura da mão do sacador (topo da hitbox visível)
-    bola = Bola(servidor.x + servidor.largura // 2, servidor.hitbox_y)
+    # Bola começa na mão do sacador
+    pos_mao_x, pos_mao_y = posicao_mao_saque(servidor)
+    bola = Bola(pos_mao_x, pos_mao_y)
     bola.vel_x = 0
     bola.vel_y = 0
+    bola.velocidade_maxima = 24
+    bola.escala_vel = 1.12
+    atualizar_camera(bola.x, bola.y, instantaneo=True)
 
     carga_saque = 0.0
+    carga_toss_viagem = 0.0
+    tempo_segurando_viagem = 0
+    saque_viagem_manual = False
     angulo_saque = 0.0
     timer_saque_cpu = 0
     tempo_segurando_saque = 0
+    global critico_impact_frames, critico_slowmo_frames, critico_texto_timer
+    critico_impact_frames = 0
+    critico_slowmo_frames = 0
+    critico_texto_timer = 0
 
     lado_atual = None
     toques_lado_atual = 0
@@ -347,54 +438,89 @@ def iniciar_saque(lado_do_saque):
 
     estado = "saque"
 
+def posicao_mao_saque(jogador):
+    """Retorna (x, y) da mão do sacador para segurar a bola na altura do tronco."""
+    offset_x = 16 if jogador._virado_direita else -16
+    return jogador.x + jogador.largura // 2 + offset_x, jogador.y + int(jogador.altura * 0.63)
+
 def executar_saque():
-    """Lança a bola a partir da posição atual de carga/ângulo do saque.
+    """Lança a bola a partir da posição e força atuais do saque.
     Usa um piso de força mínima pra garantir que o saque sempre cruze a rede,
     mesmo se a tecla for solta quase imediatamente."""
     global bola, estado
     direcao_base = 1 if servidor.lado == "esquerda" else -1
+    campo_min, campo_max = limites_campo_atual()
+    if servidor.lado == "esquerda":
+        dist_extra = max(0.0, (campo_min - servidor.largura) - servidor.x)
+    else:
+        dist_extra = max(0.0, servidor.x - campo_max)
     carga_efetiva = CARGA_MINIMA_EFETIVA + carga_saque * (1 - CARGA_MINIMA_EFETIVA)
-    magnitude_x = 15 + carga_efetiva * 3 + angulo_saque * 3
+    magnitude_x = 17.5 + carga_efetiva * 4.5 + angulo_saque * 3.5 + min(3.5, dist_extra * 0.009)
     bola.vel_x = direcao_base * magnitude_x
-    bola.vel_y = -(11 + carga_efetiva * 2)
+    bola.vel_y = -(12.5 + carga_efetiva * 2.5 + min(4.2, dist_extra * 0.011))
+    servidor.vel_x = 0
+    servidor._virado_direita = (servidor.lado == "esquerda")
     # Empurra a bola pra cima do sprite do sacador para evitar colisão imediata
+    bola.x = servidor.x + servidor.largura // 2 + (14 if servidor.lado == "esquerda" else -14)
     bola.y = servidor.hitbox_y - bola.raio - 5
     # Registra o sacador como último tocador (evita duplo toque imediato)
     bola.ultimo_tocador_id = id(servidor)
     estado = "jogando"
 
-def iniciar_saque_viagem():
-    """Saque de viagem: em vez de lançar a bola direto, ela sobe ('toss') e o
-    sacador espera no chão até a bola atingir a altura ideal, aí pula pra cortar.
-    Reaproveita a mesma física de ataque do jogo normal."""
-    global bola, estado, saque_viagem_tecla_liberada
-    # Leve vel_x na direcao da rede para combinar com o pulo para frente do sacador
-    bola.vel_x = 2 if servidor.lado == "esquerda" else -2
-    bola.vel_y = SAQUE_VIAGEM_TOSS_VEL_Y
+def iniciar_saque_viagem(pular_ja_solta=False, carga_toss=0.0, manual=False):
+    """Saque de viagem: lanca a bola para cima ('toss').
+    - Toque rapido: altura padrao e pulo automatico no apice.
+    - Segurando: quanto maior carga_toss, mais alto vai o toss e o jogador controla o pulo."""
+    global bola, estado, saque_viagem_tecla_liberada, saque_viagem_manual
+    servidor._virado_direita = (servidor.lado == "esquerda")
+    bola.x, bola.y = posicao_mao_saque(servidor)
+    # Toss mais baixo com arco horizontal longo ate proximo da linha
+    campo_min, campo_max = limites_campo_atual()
+    if servidor.lado == "esquerda":
+        dist_ate_linha = max(0.0, (campo_min - servidor.largura) - servidor.x)
+    else:
+        dist_ate_linha = max(0.0, servidor.x - campo_max)
+    frames_voo = (46.0 + carga_toss * 16.0) * bola.escala_vel
+    vel_frente = max(0.7, min(2.6, (dist_ate_linha + 10.0) / frames_voo))
+    bola.vel_x = vel_frente if servidor.lado == "esquerda" else -vel_frente
+    bola.vel_y = SAQUE_VIAGEM_TOSS_VEL_Y - carga_toss * 5.5
     # O jogador FICA no chão — ele vai pular no estado "saque_viagem"
     servidor.no_chao = True
+    servidor.vel_x = 0
     servidor.vel_y = 0
+    servidor._virado_direita = (servidor.lado == "esquerda")
     servidor.atacando = False
     servidor.bloqueando = False
     servidor._pular_pressionado_antes = False
-    # A tecla de pulo pode ainda estar pressionada (segurava pra carregar o saque);
-    # só aceita pulo manual depois que ela for solta pelo menos uma vez.
-    saque_viagem_tecla_liberada = False
+    # Só aceita pulo manual depois que a tecla de pulo estiver solta ao menos uma vez.
+    saque_viagem_tecla_liberada = pular_ja_solta
+    saque_viagem_manual = manual
     estado = "saque_viagem"
 
 _cache_fundos = {}
+_cache_fundos_menu = {}
 
-def obter_fundo(nome_quadra):
-    if nome_quadra not in _cache_fundos:
+def obter_fundo(nome_quadra, completo=False):
+    cache = _cache_fundos_menu if completo else _cache_fundos
+    tamanho = (LARGURA, ALTURA) if completo else (MUNDO_LARGURA, MUNDO_ALTURA)
+    if nome_quadra not in cache:
         img = pygame.image.load(f"assets/fundo_{nome_quadra}.png").convert()
-        if img.get_size() != (LARGURA, ALTURA):
-            img = pygame.transform.scale(img, (LARGURA, ALTURA))
-        _cache_fundos[nome_quadra] = img
-    return _cache_fundos[nome_quadra]
+        if img.get_size() != tamanho:
+            img = pygame.transform.scale(img, tamanho)
+        cache[nome_quadra] = img
+    return cache[nome_quadra]
 
-def desenhar_quadra():
-    fundo = obter_fundo(QUADRAS_DISPONIVEIS[quadra_idx])
-    tela.blit(fundo, (0, 0))
+def desenhar_quadra(cam_x=None, cam_y=None):
+    if cam_x is None and cam_y is None:
+        fundo = obter_fundo(QUADRAS_DISPONIVEIS[quadra_idx], completo=True)
+        tela.blit(fundo, (0, 0))
+    else:
+        fundo = obter_fundo(QUADRAS_DISPONIVEIS[quadra_idx], completo=False)
+        if cam_x is None:
+            cam_x = CAMERA_X_MAX // 2
+        if cam_y is None:
+            cam_y = CAMERA_Y_MAX
+        tela.blit(fundo, (-int(cam_x), -int(cam_y)))
 
 def texto_centralizado(texto, fonte, cor, y):
     render = fonte.render(texto, True, cor)
@@ -418,172 +544,115 @@ def atualizar_time_cpu(cpus, bola, largura_tela, altura_chao, numero_toque_estim
     if len(cpus) == 0:
         return
 
-    # Time misto (humano + CPU) ou time com 1 CPU sozinho
-    if len(cpus) == 1:
-        # Verifica se ha companheiro humano no time
-        companheiros_humanos = [j for j in (todos_time or []) if j.teclas is not None]
-        if not companheiros_humanos:
-            # CPU sozinho no time: sempre ativo
-            cpus[0].atualizar_ia(bola, largura_tela, altura_chao, e_o_ativo=True,
-                                  dificuldade=dificuldade_ia_atual, numero_toque_estimado=numero_toque_estimado)
-            return
-
-        # Time misto: determina papeis entre TODOS os jogadores do time
-        meio = largura_tela // 2
-        lado = cpus[0].lado
-        time_completo = todos_time  # humanos + CPU
-        if lado == "esquerda":
-            frente_list = [j for j in time_completo if j.posicao_idx % 2 == 1]
-            fundo_list  = [j for j in time_completo if j.posicao_idx % 2 == 0]
-        else:
-            frente_list = [j for j in time_completo if j.posicao_idx % 2 == 0]
-            fundo_list  = [j for j in time_completo if j.posicao_idx % 2 == 1]
-        frente = frente_list[0] if frente_list else time_completo[0]
-        fundo  = fundo_list[0]  if fundo_list  else time_completo[-1]
-
-        # Suprime toque estimado se bola esta voando rapido para fora do lado
-        # APENAS no toque 1 (pos-saque): evita que o bot chase a bola indo embora
-        # Nao suprime no toque 2/3 para o fundo poder atacar normalmente
-        bola_indo_embora = (
-            numero_toque_estimado == 1 and (
-                (lado == "esquerda" and bola.vel_x > 6) or
-                (lado == "direita"  and bola.vel_x < -6)
-            )
-        )
-        if bola_indo_embora:
-            numero_toque_estimado = None
-
-        cpu = cpus[0]
-
-        # Determina quem e o ativo, levando em conta quem fez o 1o toque
-        # para inverter roles corretamente quando o humano esta perto da rede
-        if numero_toque_estimado is None or numero_toque_estimado == 1:
-            ativo = fundo
-        elif numero_toque_estimado == 2:
-            # Quem nao fez o 1o toque faz o 2o (levantamento)
-            if jogador_primeiro_toque is not None and jogador_primeiro_toque in time_completo:
-                ativo = cpu if (jogador_primeiro_toque is not cpu) else frente
-            else:
-                ativo = frente  # padrao: frente levanta
-        else:
-            ativo = jogador_primeiro_toque if jogador_primeiro_toque in time_completo else fundo
-
-        if ativo is cpu:
-            # E a vez do CPU: ativo normal
-            cpu.atualizar_ia(bola, largura_tela, altura_chao, e_o_ativo=True,
-                             dificuldade=dificuldade_ia_atual, numero_toque_estimado=numero_toque_estimado)
-        else:
-            # Vez do humano: CPU vai para cobertura
-            if numero_toque_estimado is None:
-                # Bola no lado adversario: CPU volta para sua posicao base
-                # (evita ficar colado ao sacador ou ao companheiro)
-                x_cob = cpu.x_inicial
-            elif cpu is frente:
-                x_cob = (meio - 180) if lado == "esquerda" else (meio + 180)
-            else:
-                if numero_toque_estimado == 2:
-                    x_cob = (meio - 220) if lado == "esquerda" else (meio + 220)
-                else:
-                    x_cob = (meio // 2) if lado == "esquerda" else (meio + (largura_tela - meio) // 2)
-            cpu.atualizar_ia(bola, largura_tela, altura_chao, e_o_ativo=False, x_cobertura=x_cob)
-        return
-
     meio = largura_tela // 2
     lado = cpus[0].lado
+    time_completo = todos_time if todos_time else cpus
+    campo_min, campo_max = limites_campo_atual()
+    dir_rede = 1 if lado == "esquerda" else -1
 
-    # Usa posicao_idx para determinar frente/fundo de forma estavel (nao pelo x dinamico)
-    # Para esquerda: posicao_idx 0 = fundo (x menor), posicao_idx 1 = frente (x maior)
-    # Para direita:  posicao_idx 0 = frente (x menor), posicao_idx 1 = fundo (x maior)
-    if len(cpus) >= 2:
-        if lado == "esquerda":
-            # posicao_idx 1 e frente (mais perto da rede)
-            frente_list = [j for j in cpus if j.posicao_idx % 2 == 1]
-            fundo_list  = [j for j in cpus if j.posicao_idx % 2 == 0]
-        else:
-            # posicao_idx 0 e frente (mais perto da rede, x menor)
-            frente_list = [j for j in cpus if j.posicao_idx % 2 == 0]
-            fundo_list  = [j for j in cpus if j.posicao_idx % 2 == 1]
-        frente = frente_list[0] if frente_list else cpus[0]
-        fundo  = fundo_list[0]  if fundo_list  else cpus[1]
-    else:
-        frente = cpus[0]
-        fundo  = cpus[0]
+    ponteiro   = next((j for j in time_completo if j.papel == "ponteiro"), time_completo[0])
+    central    = next((j for j in time_completo if j.papel == "central"), time_completo[min(1, len(time_completo) - 1)])
+    levantador = next((j for j in time_completo if j.papel == "levantador"), time_completo[-1])
 
-    # Posicao relativa da bola na quadra (0=fundo, 1=rede)
-    if lado == "esquerda":
-        bola_relativa = bola.x / meio
-    else:
-        bola_relativa = (largura_tela - bola.x) / (largura_tela - meio)
-    bola_relativa = max(0.0, min(1.0, bola_relativa))
-
-    # Suprime toque estimado se bola esta voando rapido para fora do lado
-    # APENAS no toque 1 (pos-saque): evita que bots percam o ataque (toque 3)
-    bola_indo_embora_2cpu = (
+    # Suprime toque estimado se bola esta voando rapido para fora do lado apenas no toque 1
+    bola_indo_embora = (
         numero_toque_estimado == 1 and (
             (lado == "esquerda" and bola.vel_x > 6) or
             (lado == "direita"  and bola.vel_x < -6)
         )
     )
-    if bola_indo_embora_2cpu:
+    if bola_indo_embora:
         numero_toque_estimado = None
 
-    # --- Escolhe quem e o ativo baseado no toque ---
-    if numero_toque_estimado is None or numero_toque_estimado == 1:
-        # 1o toque: SEMPRE o jogador de fundo recebe.
-        # O frente nunca vai buscar a bola no 1o toque.
-        ativo = fundo
-    elif numero_toque_estimado == 2:
-        # 2o toque: frente levanta (setter)
-        ativo = frente
-    else:
-        # 3o toque: quem fez o 1o toque ataca; senao, fundo
-        if jogador_primeiro_toque in cpus:
-            ativo = jogador_primeiro_toque
-        else:
-            ativo = fundo
+    bola_no_meu_lado = (lado == "esquerda" and bola.x < meio) or (lado == "direita" and bola.x > meio)
 
-    # --- Atualiza cada jogador ---
+    # --- Escolhe quem e o ativo baseado no toque e no papel ---
+    if numero_toque_estimado is None or numero_toque_estimado == 1:
+        # 1o toque: Levantador nao recebe; entre Ponteiro e Central, vai quem esta mais perto do pouso
+        if bola_no_meu_lado:
+            pouso_x = _prever_pouso_x(bola, altura_chao)
+            receptores = [j for j in (ponteiro, central) if j in time_completo]
+            ativo = min(receptores, key=lambda j: abs((j.x + j.largura / 2) - pouso_x)) if receptores else ponteiro
+        else:
+            ativo = None  # bola no lado adversario: todos vao para suas posicoes atuais da rotacao
+    elif numero_toque_estimado == 2:
+        # 2o toque: Levantador faz o levantamento (a menos que ele proprio tenha dado o 1o toque)
+        if jogador_primeiro_toque is levantador:
+            outros = [j for j in (central, ponteiro) if j in time_completo]
+            ativo = outros[0] if outros else levantador
+        else:
+            ativo = levantador
+            # Planeja a jogada antecipadamente para o Central saber se deve pular antes do toque
+            if levantador.teclas is None and levantador.jogada_planejada is None:
+                r = random.random()
+                if r < 0.15:
+                    levantador.jogada_planejada = "segunda"
+                elif r < 0.60:
+                    levantador.jogada_planejada = "central"
+                else:
+                    levantador.jogada_planejada = "ponteiro"
+    else:
+        # 3o toque: ataque conforme levantamento (rapida na rede -> Central; alta -> Ponteiro)
+        if levantador.ultimo_tipo_levantamento == "central":
+            ativo = central
+        elif levantador.ultimo_tipo_levantamento == "ponteiro":
+            ativo = ponteiro
+        else:
+            pouso_x = _prever_pouso_x(bola, altura_chao)
+            ativo = central if abs(meio - pouso_x) < 175 else ponteiro
+        # Evita duplo toque se quem escolheu acabou de tocar a bola
+        if id(ativo) == bola.ultimo_tocador_id:
+            ativo = ponteiro if ativo is central else central
+
+    # Atualiza cada CPU do time
     for j in cpus:
         if j is ativo:
+            forcado = levantador.jogada_planejada if (j is levantador and numero_toque_estimado == 2) else None
             j.atualizar_ia(bola, largura_tela, altura_chao, e_o_ativo=True,
-                           dificuldade=dificuldade_ia_atual, numero_toque_estimado=numero_toque_estimado)
+                           dificuldade=dificuldade_ia_atual, numero_toque_estimado=numero_toque_estimado,
+                           tipo_levantamento_forcado=forcado)
         else:
-            # Cobertura baseada no papel do jogador e no numero do toque
-            if j is frente:
-                if numero_toque_estimado is None or numero_toque_estimado == 1:
-                    # 1o toque: setter se posiciona na zona de levantamento (180px da rede)
-                    # para estar perto de onde o passe do fundo vai chegar
-                    if lado == "esquerda":
-                        x_cob = meio - 180  # ~365px
-                    else:
-                        x_cob = meio + 180  # ~725px
-                else:
-                    # 2o/3o toque: setter perto da rede para levantar / bloquear
-                    if lado == "esquerda":
-                        x_cob = meio - j.largura - 55  # ~430px
-                    else:
-                        x_cob = meio + 55  # ~600px
+            if numero_toque_estimado is None:
+                x_cob = j.x_inicial + j.largura // 2
+            elif j is levantador:
+                # Levantador espera na zona de levantamento (~200px da rede)
+                x_cob = meio - 200 * dir_rede
+            elif j is central:
+                # No 2o toque o central encosta perto da rede; se a jogada planejada for bola rapida
+                # e o levantador estiver quase levantando, o Central ja salta antecipadamente!
+                dist_c = 100 if numero_toque_estimado == 2 else 110
+                x_cob = meio - dist_c * dir_rede
+                if (numero_toque_estimado == 2 and bola_no_meu_lado and
+                        levantador.jogada_planejada == "central" and j.no_chao):
+                    centro_c = j.x + j.largura // 2
+                    centro_l = levantador.hitbox_x + levantador.hitbox_largura // 2
+                    perto_pos_rede = abs(centro_c - x_cob) < 55
+                    lev_quase_tocando = (
+                        abs(bola.x - centro_l) < 150 and
+                        bola.y > altura_chao - 300 and
+                        bola.vel_y > -4.0
+                    )
+                    if perto_pos_rede and lev_quase_tocando:
+                        j.vel_y = j.forca_pulo
+                        j.no_chao = False
+                        j.atacando = True
+                        j.bloqueando = False
+                        j._ativar_toque("ataque", frames=50)
             else:
-                # Fundo
+                # Ponteiro no 2o toque se prepara perto da linha dos 3 (~245px da rede)
                 if numero_toque_estimado == 2:
-                    # Durante o levantamento: fundo se aproxima da zona de ataque
-                    # para estar pronto para cortar assim que o setter bater
-                    if lado == "esquerda":
-                        x_cob = meio - 220  # ~325px: zona de ataque
-                    else:
-                        x_cob = meio + 220  # ~765px
+                    x_cob = meio - 245 * dir_rede
                 else:
-                    # Cobertura padrao: centro do proprio campo
-                    if lado == "esquerda":
-                        x_cob = meio // 2  # ~272px
-                    else:
-                        x_cob = meio + (largura_tela - meio) // 2  # ~822px
+                    x_cob = (campo_min + 95) if lado == "esquerda" else (campo_max - 95)
             j.atualizar_ia(bola, largura_tela, altura_chao, e_o_ativo=False, x_cobertura=x_cob)
 
 novo_jogo()
 estado = "titulo"
 jogador_primeiro_toque = None
 tempo_segurando_saque = 0
+carga_toss_viagem = 0.0
+tempo_segurando_viagem = 0
+saque_viagem_manual = False
 saque_viagem_tecla_liberada = False
 saque_em_andamento = False   # True somente durante o frame do saque de viagem
 menu_opcao = 0        # 0 = Partida Rapida, 1 = Torneio
@@ -592,13 +661,440 @@ menu_frame = 0        # contador de frames para animacoes de menu
 ultimo_ponto_foi_duplo_toque = False
 ultimo_ponto_foi_fora = False
 timer_pausa_ponto = 0
+ultimo_clique_menu_ms = 0
+COOLDOWN_CLIQUE_MENU_MS = 180
+COOLDOWN_TROCA_TELA_MS = 320
+critico_impact_frames = 0
+critico_slowmo_frames = 0
+critico_texto_timer = 0
+critico_texto_x = 0.0
+critico_texto_y = 0.0
+
+def desenhar_efeito_critico():
+    global critico_texto_timer, critico_texto_y
+    if critico_texto_timer > 0:
+        critico_texto_timer -= 1
+        critico_texto_y -= 0.7
+        sx = int(critico_texto_x - camera_x)
+        sy = int(critico_texto_y - camera_y)
+        sombra = fonte_pequena.render("CRÍTICO!", True, (20, 10, 0))
+        texto = fonte_pequena.render("CRÍTICO!", True, (255, 220, 50))
+        tela.blit(sombra, (sx - texto.get_width() // 2 + 2, sy + 2))
+        tela.blit(texto, (sx - texto.get_width() // 2, sy))
 proximo_saque_lado = "esquerda"
+
+BTN_VOLTAR_RECT  = pygame.Rect(22, 22, 125, 40)
+BTN_AVANCAR_RECT = pygame.Rect(LARGURA - 195, ALTURA - 56, 175, 42)
+BTN_PAUSA_CANTO_RECT = pygame.Rect(5, 6, 195, 30)
+BTN_PAUSA_CONTINUAR_RECT = pygame.Rect(LARGURA // 2 - 140, 300, 280, 48)
+BTN_PAUSA_MENU_RECT      = pygame.Rect(LARGURA // 2 - 140, 362, 280, 48)
+
+def desenhar_botao_menu(rect, texto, hover=False, cor_base=(20, 35, 70, 195), cor_hover=(45, 115, 230, 225), cor_borda=(80, 180, 255)):
+    """Desenha um botao clicavel com destaque de hover."""
+    surf = pygame.Surface((rect.w, rect.h), pygame.SRCALPHA)
+    surf.fill(cor_hover if hover else cor_base)
+    tela.blit(surf, rect.topleft)
+    borda = (140, 215, 255) if hover else cor_borda
+    pygame.draw.rect(tela, borda, rect, 2, border_radius=6)
+    t = fonte_pequena.render(texto, True, (255, 255, 255))
+    tela.blit(t, (rect.x + (rect.w - t.get_width()) // 2, rect.y + (rect.h - t.get_height()) // 2))
+
+def menu_card_rect(i):
+    return pygame.Rect(LARGURA // 2 - 230, 165 + i * 105, 460, 86)
+
+def desenhar_lista_cards(opcoes, descricoes, selecionado_idx):
+    for i, (label, desc) in enumerate(zip(opcoes, descricoes)):
+        selecionado = (i == selecionado_idx)
+        r = menu_card_rect(i)
+        card = pygame.Surface((r.w, r.h), pygame.SRCALPHA)
+        card.fill((40, 100, 220, 180) if selecionado else (20, 30, 60, 150))
+        tela.blit(card, r.topleft)
+        borda_cor = (80, 180, 255) if selecionado else (60, 80, 120)
+        pygame.draw.rect(tela, borda_cor, r, 2, border_radius=4)
+        if selecionado:
+            seta = fonte_media.render(">", True, (255, 220, 60))
+            tela.blit(seta, (r.x + 18, r.y + 24))
+        cor_label = (255, 255, 255) if selecionado else (160, 180, 210)
+        label_surf = fonte_media.render(label, True, cor_label)
+        tela.blit(label_surf, (LARGURA // 2 - label_surf.get_width() // 2, r.y + 14))
+        cor_desc = (180, 210, 255) if selecionado else (100, 120, 160)
+        desc_surf = fonte_pequena.render(desc, True, cor_desc)
+        tela.blit(desc_surf, (LARGURA // 2 - desc_surf.get_width() // 2, r.y + 52))
+
+def novo_treino():
+    global time_esquerda, time_direita, placar_esquerda, placar_direita
+    global sets_esquerda, sets_direita, lado_atual, toques_lado_atual
+    global lado_sacando_atual, times_trocados_lado
+    global posicoes_x_esquerda_base, posicoes_x_direita_base
+
+    campo_min, campo_max = limites_campo_atual()
+    posicoes_x_esquerda_base = [campo_min + 45, REDE_X - 285, REDE_X - 200]
+    posicoes_x_direita_base  = [REDE_X + REDE_LARGURA + 104, REDE_X + REDE_LARGURA + 189, campo_max - 140]
+
+    cor_esquerda = CORES_DISPONIVEIS[cor_time_esquerda_idx]
+    Y_INICIAL = CHAO_Y - 96
+    jogador = Jogador(REDE_X - 240, Y_INICIAL, cor_esquerda, teclas_j1, "esquerda", "P1", papel="ponteiro")
+    jogador.velocidade = 8
+    jogador.velocidade_deslize = 25
+    jogador.forca_pulo = -10.0
+    jogador.gravidade = 0.36
+    jogador.x_inicial = jogador.x
+    jogador.y_inicial = Y_INICIAL
+    jogador.posicao_idx = 0
+
+    time_esquerda = [jogador]
+    time_direita = []
+    placar_esquerda = 0
+    placar_direita = 0
+    sets_esquerda = 0
+    sets_direita = 0
+    lado_atual = None
+    toques_lado_atual = 0
+    lado_sacando_atual = None
+    times_trocados_lado = False
+    iniciar_rodada_treino(reposicionar_jogador=True)
+
+def iniciar_rodada_treino(reposicionar_jogador=False):
+    global bola, servidor, estado, treino_feedback, treino_defendeu
+    global lado_atual, toques_lado_atual, ultimo_toque_lado, jogador_primeiro_toque
+    j = time_esquerda[0]
+    campo_min, _ = limites_campo_atual()
+    j.vel_x = 0
+    j.vel_y = 0
+    j.no_chao = True
+    j.atacando = False
+    j.bloqueando = False
+    j.mergulhando = False
+    j.deslizando = False
+    j.tempo_recuperacao = 0
+    j.pode_tocar = False
+    j.tipo_toque_ativo = None
+    j.timer_corte = 0
+    treino_feedback = ""
+    treino_defendeu = False
+    lado_atual = "esquerda"
+    toques_lado_atual = 0
+    ultimo_toque_lado = "esquerda"
+    jogador_primeiro_toque = None
+
+    if treino_tipo == "saque":
+        j.x_inicial = campo_min + 45
+        iniciar_saque("esquerda")
+        return
+
+    if treino_tipo == "ataque":
+        if reposicionar_jogador:
+            j.x = REDE_X - 240
+            j.y = j.y_inicial
+        bola = Bola(REDE_X - 105, CHAO_Y - 100)
+        bola.vel_x = 0
+        bola.vel_y = -15.0
+    else:  # defesa
+        if reposicionar_jogador:
+            j.x = (campo_min + REDE_X) // 2 - j.largura // 2
+            j.y = j.y_inicial
+        alvos = [
+            REDE_X - 135,                      # perto da rede
+            (campo_min + REDE_X) // 2,         # meio da quadra
+            campo_min + 75,                    # final da quadra
+        ]
+        alvo_x = random.choice(alvos)
+        x0 = REDE_X + REDE_LARGURA + 280
+        y0 = CHAO_Y - 175
+        bola = Bola(x0, y0)
+        bola.vel_y = -11.5
+        bola.vel_x = (alvo_x - x0) / 50.3
+        lado_atual = "direita"
+        ultimo_toque_lado = "direita"
+
+    bola.velocidade_maxima = 24
+    bola.escala_vel = 1.12
+    atualizar_camera(bola.x, bola.y, instantaneo=True)
+    estado = "jogando"
+
+def confirmar_menu_principal():
+    global slot_selecionado, modo_torneio, modo_treino, dificuldade_ia_atual, torneio_rodada, treino_opcao, estado
+    som_confirmar_menu.play()
+    slot_selecionado = 0
+    if menu_opcao == 0:    # Partida Rapida
+        modo_torneio = False
+        modo_treino = False
+        dificuldade_ia_atual = DIFICULDADE_IA_PADRAO
+        estado = "config_jogadores"
+    elif menu_opcao == 1:  # Torneio
+        modo_torneio = True
+        modo_treino = False
+        torneio_rodada = 0
+        sortear_torneio()
+        preparar_rodada_torneio()
+        estado = "config_jogadores"
+    else:                  # Treino
+        modo_torneio = False
+        modo_treino = True
+        treino_opcao = 0
+        estado = "menu_treino"
+
+def confirmar_menu_treino():
+    global treino_tipo, slot_selecionado, estado
+    som_confirmar_menu.play()
+    treino_tipo = TREINO_OPCOES[treino_opcao][0]
+    slot_selecionado = 0
+    estado = "config_cores"
+
+ENTRADA_ESPERA_FRAMES = 120  # 2 segundos a 60 FPS
+ENTRADA_VELOCIDADE    = 4.5
+entrada_atores = []
+entrada_timer_espera = 0
+
+def iniciar_entrada():
+    """Inicia a cena de entrada dos times andando de fora para dentro da quadra."""
+    global estado, entrada_atores, entrada_timer_espera
+    escala_x = LARGURA / MUNDO_LARGURA
+    escala_y = ALTURA / MUNDO_ALTURA
+    sprite_w = int(96 * escala_y)
+    chao_ent = int(CHAO_Y * escala_y)
+    y_ent = chao_ent - sprite_w
+
+    entrada_atores = []
+    # Entra primeiro quem vai mais longe na quadra, em fila organizada
+    esq_ord = sorted(time_esquerda, key=lambda j: j.x_inicial, reverse=True)
+    for idx, j in enumerate(esq_ord):
+        alvo_x = (j.x_inicial + j.largura / 2) * escala_x - sprite_w / 2
+        x_ini = -sprite_w - idx * 75
+        entrada_atores.append({
+            "jogador": j, "x": float(x_ini), "y": y_ent,
+            "alvo_x": float(alvo_x), "tam": sprite_w, "dir": True,
+        })
+
+    dir_ord = sorted(time_direita, key=lambda j: j.x_inicial)
+    for idx, j in enumerate(dir_ord):
+        alvo_x = (j.x_inicial + j.largura / 2) * escala_x - sprite_w / 2
+        x_ini = LARGURA + idx * 75
+        entrada_atores.append({
+            "jogador": j, "x": float(x_ini), "y": y_ent,
+            "alvo_x": float(alvo_x), "tam": sprite_w, "dir": False,
+        })
+
+    entrada_timer_espera = ENTRADA_ESPERA_FRAMES
+    estado = "entrada"
+
+def confirmar_config_quadra():
+    global estado
+    som_confirmar_menu.play()
+    if modo_treino:
+        novo_treino()
+    elif modo_torneio:
+        estado = "torneio_apresentacao"
+    else:
+        novo_jogo()
+        iniciar_entrada()
+
+def avancar_fim_set():
+    global placar_esquerda, placar_direita, sets_esquerda, sets_direita
+    global time_esquerda, time_direita, lado_sacando_atual, times_trocados_lado
+    som_confirmar_menu.play()
+
+    # Quem perdeu o set anterior (antes da troca) saca primeiro no novo set
+    perdedor_estava_esquerda = placar_esquerda < placar_direita
+
+    # Troca os lados dos dois times na quadra e no placar de sets
+    time_esquerda, time_direita = time_direita, time_esquerda
+    sets_esquerda, sets_direita = sets_direita, sets_esquerda
+    times_trocados_lado = not times_trocados_lado
+
+    for j in time_esquerda:
+        j.lado = "esquerda"
+        j._virado_direita = True
+        j.posicao_idx = 2 - j.posicao_idx
+        j.x_inicial = posicoes_x_esquerda_base[j.posicao_idx]
+    for j in time_direita:
+        j.lado = "direita"
+        j._virado_direita = False
+        j.posicao_idx = 2 - j.posicao_idx
+        j.x_inicial = posicoes_x_direita_base[j.posicao_idx]
+
+    placar_esquerda = 0
+    placar_direita = 0
+    lado_sacando_atual = None
+    lado_saque = "direita" if perdedor_estava_esquerda else "esquerda"
+    iniciar_saque(lado_saque)
+
+def avancar_fim_jogo():
+    global torneio_rodada, estado
+    som_confirmar_menu.play()
+    if modo_torneio:
+        sets_jogador = sets_direita if times_trocados_lado else sets_esquerda
+        sets_adv     = sets_esquerda if times_trocados_lado else sets_direita
+        if sets_jogador > sets_adv:
+            torneio_rodada += 1
+            if torneio_rodada >= len(roster_torneio_atual):
+                estado = "torneio_campeao"
+            else:
+                preparar_rodada_torneio()
+                estado = "torneio_apresentacao"
+        else:
+            estado = "torneio_eliminado"
+    else:
+        estado = "titulo"
 
 rodando = True
 while rodando:
+    mouse_pos = pygame.mouse.get_pos()
     for evento in pygame.event.get():
         if evento.type == pygame.QUIT:
             rodando = False
+
+        if evento.type == pygame.MOUSEMOTION:
+            mx, my = evento.pos
+            if estado == "menu_principal":
+                for i in range(3):
+                    if menu_card_rect(i).collidepoint(mx, my):
+                        if menu_opcao != i:
+                            menu_opcao = i
+                            som_bipe_menu.play()
+            elif estado == "menu_treino":
+                for i in range(len(TREINO_OPCOES)):
+                    if menu_card_rect(i).collidepoint(mx, my):
+                        if treino_opcao != i:
+                            treino_opcao = i
+                            som_bipe_menu.play()
+            elif estado == "config_jogadores":
+                for pos in range(len(slots_navegaveis())):
+                    if slot_card_rect(pos).collidepoint(mx, my):
+                        if slot_selecionado != pos:
+                            slot_selecionado = pos
+                            som_bipe_menu.play()
+            elif estado == "config_cores" and not modo_torneio and not modo_treino:
+                if pygame.Rect(LARGURA // 2 - 310, 120, 240, 240).collidepoint(mx, my):
+                    if slot_selecionado != 0:
+                        slot_selecionado = 0
+                        som_bipe_menu.play()
+                elif pygame.Rect(LARGURA // 2 + 70, 120, 240, 240).collidepoint(mx, my):
+                    if slot_selecionado != 1:
+                        slot_selecionado = 1
+                        som_bipe_menu.play()
+
+        if evento.type == pygame.MOUSEBUTTONDOWN and evento.button == 1:
+            agora_ms = pygame.time.get_ticks()
+            if agora_ms - ultimo_clique_menu_ms < COOLDOWN_CLIQUE_MENU_MS:
+                continue
+            estado_antes_clique = estado
+            ultimo_clique_menu_ms = agora_ms
+            mx, my = evento.pos
+            if estado == "titulo":
+                som_confirmar_menu.play()
+                menu_opcao = 0
+                estado = "menu_principal"
+
+            elif estado == "menu_principal":
+                if BTN_VOLTAR_RECT.collidepoint(mx, my):
+                    estado = "titulo"
+                else:
+                    for i in range(3):
+                        if menu_card_rect(i).collidepoint(mx, my):
+                            menu_opcao = i
+                            confirmar_menu_principal()
+                            break
+
+            elif estado == "menu_treino":
+                if BTN_VOLTAR_RECT.collidepoint(mx, my):
+                    modo_treino = False
+                    estado = "menu_principal"
+                else:
+                    for i in range(len(TREINO_OPCOES)):
+                        if menu_card_rect(i).collidepoint(mx, my):
+                            treino_opcao = i
+                            confirmar_menu_treino()
+                            break
+
+            elif estado == "config_jogadores":
+                if BTN_VOLTAR_RECT.collidepoint(mx, my):
+                    estado = "menu_principal"
+                elif BTN_AVANCAR_RECT.collidepoint(mx, my):
+                    som_confirmar_menu.play()
+                    slot_selecionado = 0
+                    estado = "config_cores"
+                else:
+                    navegaveis = slots_navegaveis()
+                    for pos, indice_slot in enumerate(navegaveis):
+                        r = slot_card_rect(pos)
+                        if r.collidepoint(mx, my):
+                            slot_selecionado = pos
+                            direcao = -1 if mx < r.x + 80 else 1
+                            ciclar_ocupante(indice_slot, direcao)
+                            som_bipe_menu.play()
+                            break
+
+            elif estado == "config_cores":
+                if BTN_VOLTAR_RECT.collidepoint(mx, my):
+                    slot_selecionado = 0
+                    estado = "menu_treino" if modo_treino else "config_jogadores"
+                elif BTN_AVANCAR_RECT.collidepoint(mx, my):
+                    som_confirmar_menu.play()
+                    if modo_torneio:
+                        corrigir_conflitos_torneio()
+                    estado = "config_quadra"
+                else:
+                    if modo_treino:
+                        areas = [(LARGURA // 2, "esquerda", False)]
+                    else:
+                        areas = [(LARGURA // 2 - 200, "esquerda", False)]
+                        if not modo_torneio:
+                            areas.append((LARGURA // 2 + 200, "direita", False))
+                    for idx_area, (cx, lado_cor, _) in enumerate(areas):
+                        r_area = pygame.Rect(cx - 120, 120, 240, 240)
+                        if r_area.collidepoint(mx, my):
+                            slot_selecionado = idx_area
+                            direcao = -1 if mx < cx else 1
+                            ciclar_cor(lado_cor, direcao)
+                            som_bipe_menu.play()
+                            break
+
+            elif estado == "config_quadra":
+                if BTN_VOLTAR_RECT.collidepoint(mx, my):
+                    estado = "config_cores"
+                elif BTN_AVANCAR_RECT.collidepoint(mx, my):
+                    confirmar_config_quadra()
+                elif my >= ALTURA - 78:
+                    direcao = -1 if mx < LARGURA // 2 else 1
+                    ciclar_quadra(direcao)
+                    som_bipe_menu.play()
+
+            elif estado == "torneio_apresentacao":
+                som_confirmar_menu.play()
+                novo_jogo()
+                iniciar_entrada()
+
+            elif estado == "entrada":
+                iniciar_saque("esquerda")
+
+            elif estado in ("jogando", "saque", "saque_viagem", "treino_espera"):
+                if BTN_PAUSA_CANTO_RECT.collidepoint(mx, my):
+                    estado_antes_pausa = estado
+                    estado = "pausado"
+
+            elif estado == "pausado":
+                if BTN_PAUSA_CONTINUAR_RECT.collidepoint(mx, my):
+                    estado = estado_antes_pausa
+                elif BTN_PAUSA_MENU_RECT.collidepoint(mx, my):
+                    modo_torneio = False
+                    modo_treino = False
+                    estado = "titulo"
+
+            elif estado == "fim_set":
+                avancar_fim_set()
+
+            elif estado == "fim_jogo":
+                avancar_fim_jogo()
+
+            elif estado in ("torneio_campeao", "torneio_eliminado"):
+                som_confirmar_menu.play()
+                modo_torneio = False
+                dificuldade_ia_atual = DIFICULDADE_IA_PADRAO
+                estado = "titulo"
+
+            if estado != estado_antes_clique:
+                ultimo_clique_menu_ms = agora_ms + (COOLDOWN_TROCA_TELA_MS - COOLDOWN_CLIQUE_MENU_MS)
 
         if evento.type == pygame.KEYDOWN:
             if estado == "titulo":
@@ -608,24 +1104,29 @@ while rodando:
                     estado = "menu_principal"
 
             elif estado == "menu_principal":
-                if evento.key in (pygame.K_UP, pygame.K_w, pygame.K_DOWN, pygame.K_s):
-                    menu_opcao = 1 - menu_opcao
+                if evento.key in (pygame.K_UP, pygame.K_w):
+                    menu_opcao = (menu_opcao - 1) % 3
+                    som_bipe_menu.play()
+                elif evento.key in (pygame.K_DOWN, pygame.K_s):
+                    menu_opcao = (menu_opcao + 1) % 3
                     som_bipe_menu.play()
                 elif evento.key == pygame.K_ESCAPE:
                     estado = "titulo"
                 elif evento.key in (pygame.K_SPACE, pygame.K_RETURN):
-                    som_confirmar_menu.play()
-                    slot_selecionado = 0
-                    if menu_opcao == 0:  # Partida Rapida
-                        modo_torneio = False
-                        dificuldade_ia_atual = DIFICULDADE_IA_PADRAO
-                        estado = "config_jogadores"
-                    else:               # Torneio
-                        modo_torneio = True
-                        torneio_rodada = 0
-                        sortear_torneio()
-                        preparar_rodada_torneio()
-                        estado = "config_jogadores"
+                    confirmar_menu_principal()
+
+            elif estado == "menu_treino":
+                if evento.key in (pygame.K_UP, pygame.K_w):
+                    treino_opcao = (treino_opcao - 1) % len(TREINO_OPCOES)
+                    som_bipe_menu.play()
+                elif evento.key in (pygame.K_DOWN, pygame.K_s):
+                    treino_opcao = (treino_opcao + 1) % len(TREINO_OPCOES)
+                    som_bipe_menu.play()
+                elif evento.key == pygame.K_ESCAPE:
+                    modo_treino = False
+                    estado = "menu_principal"
+                elif evento.key in (pygame.K_SPACE, pygame.K_RETURN):
+                    confirmar_menu_treino()
 
             elif estado == "config_jogadores":
                 navegaveis = slots_navegaveis()
@@ -642,26 +1143,27 @@ while rodando:
                     ciclar_ocupante(navegaveis[slot_selecionado], 1)
                     som_bipe_menu.play()
                 elif evento.key == pygame.K_ESCAPE:
-                    estado = "titulo"
+                    estado = "menu_principal"
                 elif evento.key in (pygame.K_SPACE, pygame.K_RETURN):
                     som_confirmar_menu.play()
                     slot_selecionado = 0
                     estado = "config_cores"
 
             elif estado == "config_cores":
-                if modo_torneio:
-                    # No torneio só dá pra escolher a cor do próprio time; a do adversário é fixa
-                    if evento.key == pygame.K_LEFT:
+                if modo_torneio or modo_treino:
+                    # No torneio e no treino só escolhe a cor do próprio time
+                    if evento.key in (pygame.K_LEFT, pygame.K_a):
                         ciclar_cor("esquerda", -1)
                         som_bipe_menu.play()
-                    elif evento.key == pygame.K_RIGHT:
+                    elif evento.key in (pygame.K_RIGHT, pygame.K_d):
                         ciclar_cor("esquerda", 1)
                         som_bipe_menu.play()
                     elif evento.key == pygame.K_ESCAPE:
-                        estado = "config_jogadores"
+                        estado = "menu_treino" if modo_treino else "config_jogadores"
                     elif evento.key in (pygame.K_SPACE, pygame.K_RETURN):
                         som_confirmar_menu.play()
-                        corrigir_conflitos_torneio()
+                        if modo_torneio:
+                            corrigir_conflitos_torneio()
                         estado = "config_quadra"
                 else:
                     if evento.key in (pygame.K_LEFT, pygame.K_a):
@@ -693,20 +1195,19 @@ while rodando:
                 elif evento.key == pygame.K_ESCAPE:
                     estado = "config_cores"
                 elif evento.key in (pygame.K_SPACE, pygame.K_RETURN):
-                    som_confirmar_menu.play()
-                    if modo_torneio:
-                        estado = "torneio_apresentacao"
-                    else:
-                        novo_jogo()
-                        iniciar_saque("esquerda")
+                    confirmar_config_quadra()
 
             elif estado == "torneio_apresentacao":
                 if evento.key in (pygame.K_SPACE, pygame.K_RETURN):
                     som_confirmar_menu.play()
                     novo_jogo()
+                    iniciar_entrada()
+
+            elif estado == "entrada":
+                if evento.key in (pygame.K_SPACE, pygame.K_RETURN):
                     iniciar_saque("esquerda")
 
-            elif estado in ("jogando", "saque", "saque_viagem"):
+            elif estado in ("jogando", "saque", "saque_viagem", "treino_espera"):
                 if evento.key in (pygame.K_ESCAPE, pygame.K_p):
                     estado_antes_pausa = estado
                     estado = "pausado"
@@ -716,31 +1217,16 @@ while rodando:
                     estado = estado_antes_pausa
                 elif evento.key == pygame.K_m:
                     modo_torneio = False
+                    modo_treino = False
                     estado = "titulo"
 
             elif estado == "fim_set":
                 if evento.key == pygame.K_SPACE:
-                    som_confirmar_menu.play()
-                    lado_saque = "esquerda" if placar_esquerda < placar_direita else "direita"
-                    placar_esquerda = 0
-                    placar_direita = 0
-                    iniciar_saque(lado_saque)
+                    avancar_fim_set()
 
             elif estado == "fim_jogo":
                 if evento.key == pygame.K_SPACE:
-                    som_confirmar_menu.play()
-                    if modo_torneio:
-                        if sets_esquerda > sets_direita:
-                            torneio_rodada += 1
-                            if torneio_rodada >= len(roster_torneio_atual):
-                                estado = "torneio_campeao"
-                            else:
-                                preparar_rodada_torneio()
-                                estado = "torneio_apresentacao"
-                        else:
-                            estado = "torneio_eliminado"
-                    else:
-                        estado = "titulo"
+                    avancar_fim_jogo()
 
             elif estado in ("torneio_campeao", "torneio_eliminado"):
                 if evento.key == pygame.K_SPACE:
@@ -774,9 +1260,9 @@ while rodando:
                          (LARGURA // 2 - larg_linha // 2, ALTURA // 2 - 20),
                          (LARGURA // 2 + larg_linha // 2, ALTURA // 2 - 20), 2)
 
-        # Texto piscante "Pressione ESPACO"
+        # Texto piscante "Pressione ESPACO ou Clique"
         if (menu_frame // 30) % 2 == 0:
-            press_surf = fonte_media.render("Pressione ESPACO", True, (200, 230, 255))
+            press_surf = fonte_media.render("Pressione ESPACO ou Clique", True, (200, 230, 255))
             tela.blit(press_surf, (LARGURA // 2 - press_surf.get_width() // 2, ALTURA // 2 + 20))
 
     # ============ ESTADO: MENU PRINCIPAL ============
@@ -794,42 +1280,38 @@ while rodando:
         pygame.draw.line(tela, (80, 160, 255),
                          (LARGURA // 2 - 200, 130), (LARGURA // 2 + 200, 130), 2)
 
-        opcoes = ["  Partida Rapida  ", "     Torneio     "]
-        descricoes = ["Jogo livre contra amigos ou bots", "Campeonato com multiplas rodadas"]
-        y_base = 200
-        for i, (label, desc) in enumerate(zip(opcoes, descricoes)):
-            selecionado = (i == menu_opcao)
-            y = y_base + i * 130
+        opcoes = ["  Partida Rapida  ", "     Torneio     ", "     Treino      "]
+        descricoes = [
+            "Jogo livre contra amigos ou bots",
+            "Campeonato com multiplas rodadas",
+            "Pratique saque, ataque e defesa",
+        ]
+        desenhar_lista_cards(opcoes, descricoes, menu_opcao)
 
-            # Cartao de fundo
-            card = pygame.Surface((460, 100), pygame.SRCALPHA)
-            if selecionado:
-                card.fill((40, 100, 220, 180))
-            else:
-                card.fill((20, 30, 60, 150))
-            tela.blit(card, (LARGURA // 2 - 230, y))
+        desenhar_botao_menu(BTN_VOLTAR_RECT, "< Voltar", BTN_VOLTAR_RECT.collidepoint(mouse_pos))
+        texto_centralizado("Mouse ou Cima/Baixo: navegar   Clique/ESPACO: confirmar",
+                           fonte_pequena, (100, 130, 170), ALTURA - 40)
 
-            # Borda do cartao
-            borda_cor = (80, 180, 255) if selecionado else (60, 80, 120)
-            pygame.draw.rect(tela, borda_cor,
-                             (LARGURA // 2 - 230, y, 460, 100), 2, border_radius=4)
+    # ============ ESTADO: MENU TREINO ============
+    elif estado == "menu_treino":
+        desenhar_quadra()
 
-            # Seta indicadora
-            if selecionado:
-                seta = fonte_media.render(">", True, (255, 220, 60))
-                tela.blit(seta, (LARGURA // 2 - 210, y + 30))
+        overlay = pygame.Surface((LARGURA, ALTURA))
+        overlay.set_alpha(165)
+        overlay.fill((0, 0, 20))
+        tela.blit(overlay, (0, 0))
 
-            # Texto da opcao
-            cor_label = (255, 255, 255) if selecionado else (160, 180, 210)
-            label_surf = fonte_media.render(label, True, cor_label)
-            tela.blit(label_surf, (LARGURA // 2 - label_surf.get_width() // 2, y + 18))
+        t = fonte_grande.render("MODO TREINO", True, (255, 255, 255))
+        tela.blit(t, (LARGURA // 2 - t.get_width() // 2, 60))
+        pygame.draw.line(tela, (80, 160, 255),
+                         (LARGURA // 2 - 200, 130), (LARGURA // 2 + 200, 130), 2)
 
-            # Descricao
-            cor_desc = (180, 210, 255) if selecionado else (100, 120, 160)
-            desc_surf = fonte_pequena.render(desc, True, cor_desc)
-            tela.blit(desc_surf, (LARGURA // 2 - desc_surf.get_width() // 2, y + 62))
+        opcoes = [item[1] for item in TREINO_OPCOES]
+        descricoes = [item[2] for item in TREINO_OPCOES]
+        desenhar_lista_cards(opcoes, descricoes, treino_opcao)
 
-        texto_centralizado("Cima/Baixo: navegar   ESPACO: confirmar   ESC: voltar",
+        desenhar_botao_menu(BTN_VOLTAR_RECT, "< Voltar", BTN_VOLTAR_RECT.collidepoint(mouse_pos))
+        texto_centralizado("Escolha o fundamento que quer treinar   ESC: voltar",
                            fonte_pequena, (100, 130, 170), ALTURA - 40)
 
     # ============ ESTADO: CONFIG JOGADORES ============
@@ -854,29 +1336,33 @@ while rodando:
                          (LARGURA // 2 - 280, 115), (LARGURA // 2 + 280, 115), 2)
 
         navegaveis = slots_navegaveis()
-        y_base = 145
         for pos, indice_slot in enumerate(navegaveis):
             slot = config_slots[indice_slot]
             selecionado = (pos == slot_selecionado)
-            y = y_base + pos * 72
+            r = slot_card_rect(pos)
 
-            card = pygame.Surface((520, 55), pygame.SRCALPHA)
+            card = pygame.Surface((r.w, r.h), pygame.SRCALPHA)
             card.fill((40, 100, 220, 180) if selecionado else (20, 30, 60, 150))
-            tela.blit(card, (LARGURA // 2 - 260, y))
+            tela.blit(card, r.topleft)
             borda_cor = (80, 180, 255) if selecionado else (60, 80, 120)
-            pygame.draw.rect(tela, borda_cor,
-                             (LARGURA // 2 - 260, y, 520, 55), 2, border_radius=4)
+            pygame.draw.rect(tela, borda_cor, r, 2, border_radius=4)
 
-            nome_time = "Esquerda" if slot["time"] == "esquerda" else "Direita"
-            texto = f"Time {nome_time}  -  Posicao {slot['posicao'] + 1}:   {slot['ocupante']}"
+            nome_time = "Esq" if slot["time"] == "esquerda" else "Dir"
+            nome_papel = NOMES_PAPEIS[slot["papel"]]
+            texto = f"Time {nome_time}  -  {nome_papel}:   {slot['ocupante']}"
             cor_t = (255, 255, 255) if selecionado else (160, 180, 210)
             t_surf = fonte_media.render(texto, True, cor_t)
-            tela.blit(t_surf, (LARGURA // 2 - t_surf.get_width() // 2, y + 14))
+            tela.blit(t_surf, (LARGURA // 2 - t_surf.get_width() // 2, r.y + 14))
             if selecionado:
                 seta = fonte_media.render(">", True, (255, 220, 60))
-                tela.blit(seta, (LARGURA // 2 - 245, y + 14))
+                tela.blit(seta, (r.x + 15, r.y + 14))
 
-        texto_centralizado("Cima/Baixo: escolher   Esq/Dir: trocar   ESPACO: continuar   ESC: voltar",
+        texto_centralizado("Levantadores sao controlados automaticamente pela CPU",
+                           fonte_pequena, (150, 180, 220), ALTURA - 75)
+        desenhar_botao_menu(BTN_VOLTAR_RECT, "< Voltar", BTN_VOLTAR_RECT.collidepoint(mouse_pos))
+        desenhar_botao_menu(BTN_AVANCAR_RECT, "Continuar >", BTN_AVANCAR_RECT.collidepoint(mouse_pos),
+                            cor_base=(30, 110, 60, 205), cor_hover=(45, 165, 90, 230), cor_borda=(80, 230, 130))
+        texto_centralizado("Clique no slot ou use Setas para trocar   ESC: voltar",
                            fonte_pequena, (100, 130, 170), ALTURA - 30)
 
     # ============ ESTADO: CONFIG CORES ============
@@ -893,44 +1379,62 @@ while rodando:
         pygame.draw.line(tela, (80, 160, 255),
                          (LARGURA // 2 - 240, 108), (LARGURA // 2 + 240, 108), 2)
 
-        preview_esq = obter_preview(CORES_DISPONIVEIS[cor_time_esquerda_idx])
-        preview_dir = obter_preview(CORES_DISPONIVEIS[cor_time_direita_idx])
-        centro_esq_x = LARGURA // 2 - 200
-        centro_dir_x = LARGURA // 2 + 200
-
-        for cx, label, locked in [
-            (centro_esq_x, "Time Esquerda", False),
-            (centro_dir_x, "Time Direita" + (" (adversario)" if modo_torneio else ""), modo_torneio)
-        ]:
-            cor_lbl = (140, 160, 190) if locked else (180, 210, 255)
-            s = fonte_pequena.render(label, True, cor_lbl)
+        if modo_treino:
+            preview_esq = obter_preview(CORES_DISPONIVEIS[cor_time_esquerda_idx])
+            cx = LARGURA // 2
+            s = fonte_pequena.render("Seu Time", True, (180, 210, 255))
             tela.blit(s, (cx - s.get_width() // 2, 122))
-
-        tela.blit(preview_esq, (centro_esq_x - preview_esq.get_width() // 2, 148))
-        tela.blit(preview_dir, (centro_dir_x - preview_dir.get_width() // 2, 148))
-
-        for i, (cx, cidx, sel) in enumerate([
-            (centro_esq_x, cor_time_esquerda_idx, slot_selecionado == 0),
-            (centro_dir_x, cor_time_direita_idx, slot_selecionado == 1)
-        ]):
-            locked = (modo_torneio and i == 1)
+            tela.blit(preview_esq, (cx - preview_esq.get_width() // 2, 148))
             yc = 305
-            card = pygame.Surface((220, 45), pygame.SRCALPHA)
-            card.fill((40, 100, 220, 180) if (sel and not locked) else (20, 30, 60, 150))
-            tela.blit(card, (cx - 110, yc))
-            borda = (80, 180, 255) if (sel and not locked) else (60, 80, 120)
-            pygame.draw.rect(tela, borda, (cx - 110, yc, 220, 45), 2, border_radius=4)
-            prefix = "> " if (sel and not locked) else "  "
-            cor_nome = NOMES_CORES[CORES_DISPONIVEIS[cidx]]
-            cor_t = (255, 255, 255) if (sel and not locked) else (130, 150, 180)
-            ns = fonte_media.render(f"{prefix}{cor_nome}", True, cor_t)
+            card = pygame.Surface((240, 45), pygame.SRCALPHA)
+            card.fill((40, 100, 220, 180))
+            tela.blit(card, (cx - 120, yc))
+            pygame.draw.rect(tela, (80, 180, 255), (cx - 120, yc, 240, 45), 2, border_radius=4)
+            cor_nome = NOMES_CORES[CORES_DISPONIVEIS[cor_time_esquerda_idx]]
+            ns = fonte_media.render(f"<  {cor_nome}  >", True, (255, 255, 255))
             tela.blit(ns, (cx - ns.get_width() // 2, yc + 10))
+        else:
+            preview_esq = obter_preview(CORES_DISPONIVEIS[cor_time_esquerda_idx])
+            preview_dir = obter_preview(CORES_DISPONIVEIS[cor_time_direita_idx])
+            centro_esq_x = LARGURA // 2 - 200
+            centro_dir_x = LARGURA // 2 + 200
 
-        if modo_torneio:
-            texto_centralizado("Esq/Dir: trocar sua cor   (cor do adversario e fixa)",
+            for cx, label, locked in [
+                (centro_esq_x, "Time Esquerda", False),
+                (centro_dir_x, "Time Direita" + (" (adversario)" if modo_torneio else ""), modo_torneio)
+            ]:
+                cor_lbl = (140, 160, 190) if locked else (180, 210, 255)
+                s = fonte_pequena.render(label, True, cor_lbl)
+                tela.blit(s, (cx - s.get_width() // 2, 122))
+
+            tela.blit(preview_esq, (centro_esq_x - preview_esq.get_width() // 2, 148))
+            tela.blit(preview_dir, (centro_dir_x - preview_dir.get_width() // 2, 148))
+
+            for i, (cx, cidx, sel) in enumerate([
+                (centro_esq_x, cor_time_esquerda_idx, slot_selecionado == 0),
+                (centro_dir_x, cor_time_direita_idx, slot_selecionado == 1)
+            ]):
+                locked = (modo_torneio and i == 1)
+                yc = 305
+                card = pygame.Surface((220, 45), pygame.SRCALPHA)
+                card.fill((40, 100, 220, 180) if (sel and not locked) else (20, 30, 60, 150))
+                tela.blit(card, (cx - 110, yc))
+                borda = (80, 180, 255) if (sel and not locked) else (60, 80, 120)
+                pygame.draw.rect(tela, borda, (cx - 110, yc, 220, 45), 2, border_radius=4)
+                prefix = "> " if (sel and not locked) else "  "
+                cor_nome = NOMES_CORES[CORES_DISPONIVEIS[cidx]]
+                cor_t = (255, 255, 255) if (sel and not locked) else (130, 150, 180)
+                ns = fonte_media.render(f"{prefix}{cor_nome}", True, cor_t)
+                tela.blit(ns, (cx - ns.get_width() // 2, yc + 10))
+
+        desenhar_botao_menu(BTN_VOLTAR_RECT, "< Voltar", BTN_VOLTAR_RECT.collidepoint(mouse_pos))
+        desenhar_botao_menu(BTN_AVANCAR_RECT, "Continuar >", BTN_AVANCAR_RECT.collidepoint(mouse_pos),
+                            cor_base=(30, 110, 60, 205), cor_hover=(45, 165, 90, 230), cor_borda=(80, 230, 130))
+        if modo_torneio or modo_treino:
+            texto_centralizado("Clique na cor/personagem ou use Esq/Dir",
                                fonte_pequena, (100, 130, 170), ALTURA - 50)
         else:
-            texto_centralizado("Cima/Baixo: trocar time   Esq/Dir: trocar cor",
+            texto_centralizado("Clique no time para trocar a cor ou use Setas",
                                fonte_pequena, (100, 130, 170), ALTURA - 50)
         texto_centralizado("ESC: voltar   ESPACO: continuar", fonte_pequena, (100, 130, 170), ALTURA - 28)
 
@@ -954,7 +1458,11 @@ while rodando:
         nome_atual = NOMES_QUADRAS[QUADRAS_DISPONIVEIS[quadra_idx]]
         t_nome = fonte_media.render(f"<  {nome_atual}  >", True, (255, 255, 255))
         tela.blit(t_nome, (LARGURA // 2 - t_nome.get_width() // 2, ALTURA - 62))
-        hint = "Esq/Dir: trocar   ESC: voltar   ESPACO: " + ("continuar" if modo_torneio else "comecar partida")
+        desenhar_botao_menu(BTN_VOLTAR_RECT, "< Voltar", BTN_VOLTAR_RECT.collidepoint(mouse_pos))
+        label_avancar = "Treinar >" if modo_treino else ("Continuar >" if modo_torneio else "Jogar >")
+        desenhar_botao_menu(BTN_AVANCAR_RECT, label_avancar, BTN_AVANCAR_RECT.collidepoint(mouse_pos),
+                            cor_base=(30, 110, 60, 205), cor_hover=(45, 165, 90, 230), cor_borda=(80, 230, 130))
+        hint = "Clique nas setas/lados ou Esq/Dir para trocar"
         h_surf = fonte_pequena.render(hint, True, (100, 130, 170))
         tela.blit(h_surf, (LARGURA // 2 - h_surf.get_width() // 2, ALTURA - 30))
 
@@ -1036,32 +1544,100 @@ while rodando:
             press = fonte_pequena.render("Pressione ESPACO para voltar ao titulo", True, (180, 210, 255))
             tela.blit(press, (LARGURA // 2 - press.get_width() // 2, ALTURA // 2 + 65))
 
+    # ============ ESTADO: ENTRADA DOS TIMES EM QUADRA ============
+    elif estado == "entrada":
+        desenhar_quadra()  # visao completa sem zoom para ver todos os jogadores
+        todos_chegaram = True
+        for ator in entrada_atores:
+            j = ator["jogador"]
+            tam = ator["tam"]
+            dx = ator["alvo_x"] - ator["x"]
+            if abs(dx) > ENTRADA_VELOCIDADE:
+                ator["x"] += ENTRADA_VELOCIDADE if dx > 0 else -ENTRADA_VELOCIDADE
+                todos_chegaram = False
+                j._avancar_run()
+                frames = j._frames_run_dir if ator["dir"] else j._frames_run_esq
+                sprite = frames[j._anim_run_frame]
+            else:
+                ator["x"] = ator["alvo_x"]
+                j._avancar_idle()
+                frames = j._frames_idle_dir if ator["dir"] else j._frames_idle_esq
+                sprite = frames[j._anim_idle_frame]
+
+            sprite_esc = pygame.transform.scale(sprite, (tam, tam))
+            tela.blit(sprite_esc, (int(ator["x"]), ator["y"]))
+
+            cor_rot = (255, 255, 255) if j.rotulo in ("PON", "CEN", "LEV") else (255, 255, 0)
+            t_rot = fonte_pequena.render(j.rotulo, True, cor_rot)
+            bg_rot = pygame.Surface((t_rot.get_width() + 6, t_rot.get_height() + 2))
+            bg_rot.set_alpha(140)
+            bg_rot.fill((0, 0, 0))
+            rx = int(ator["x"]) + tam // 2 - t_rot.get_width() // 2
+            ry = ator["y"] - 20
+            tela.blit(bg_rot, (rx - 3, ry - 1))
+            tela.blit(t_rot, (rx, ry))
+
+        texto_com_fundo("Os times entram em quadra!", fonte_media, 24)
+        texto_com_fundo("Espaco/Clique para pular", fonte_pequena, ALTURA - 38)
+
+        if todos_chegaram:
+            entrada_timer_espera -= 1
+            if entrada_timer_espera <= 0:
+                iniciar_saque("esquerda")
+
     # ============ ESTADO: SAQUE ============
     elif estado == "saque":
-        # A bola segue a mão do sacador (topo do corpo visível)
-        bola.x = servidor.x + servidor.largura // 2
-        bola.y = servidor.hitbox_y
-        bola.vel_x = 0
-        bola.vel_y = 0
-
         if servidor.teclas is not None:
             teclas_pressionadas = pygame.key.get_pressed()
+            campo_min, campo_max = limites_campo_atual()
 
+            mov = 0
             if teclas_pressionadas[servidor.teclas["esquerda"]]:
-                angulo_saque = max(-ANGULO_SAQUE_MAX, angulo_saque - ANGULO_SAQUE_PASSO)
+                mov -= 1
             if teclas_pressionadas[servidor.teclas["direita"]]:
-                angulo_saque = min(ANGULO_SAQUE_MAX, angulo_saque + ANGULO_SAQUE_PASSO)
+                mov += 1
 
-            if teclas_pressionadas[servidor.teclas["pular"]]:
+            servidor.vel_x = mov * servidor.velocidade
+            servidor.x += servidor.vel_x
+            if mov != 0:
+                servidor._virado_direita = (mov > 0)
+            else:
+                servidor._virado_direita = (servidor.lado == "esquerda")
+
+            # Mantém o sacador atrás da linha de fundo sem invadir a quadra
+            if servidor.lado == "esquerda":
+                servidor.x = max(0, min(servidor.x, campo_min - servidor.largura))
+            else:
+                servidor.x = max(campo_max, min(servidor.x, MUNDO_LARGURA - servidor.largura))
+
+            # Sincroniza a bola com a mão do sacador
+            bola.x, bola.y = posicao_mao_saque(servidor)
+            bola.vel_x = 0
+            bola.vel_y = 0
+
+            if teclas_pressionadas[servidor.teclas["bloquear"]] and carga_saque == 0:
+                tempo_segurando_viagem += 1
+                if tempo_segurando_viagem >= 8:
+                    carga_toss_viagem = min(1.0, carga_toss_viagem + 0.025)
+            elif tempo_segurando_viagem > 0:
+                if tempo_segurando_viagem < 8:
+                    iniciar_saque_viagem(pular_ja_solta=True, carga_toss=0.0, manual=False)
+                else:
+                    iniciar_saque_viagem(pular_ja_solta=True, carga_toss=carga_toss_viagem, manual=True)
+                tempo_segurando_viagem = 0
+                carga_toss_viagem = 0.0
+            elif teclas_pressionadas[servidor.teclas["pular"]]:
                 carga_saque = min(1.0, carga_saque + CARGA_SAQUE_PASSO)
-                tempo_segurando_saque += 1
-                if tempo_segurando_saque >= SAQUE_VIAGEM_LIMIAR:
-                    iniciar_saque_viagem()
             else:
                 if carga_saque > 0:
                     executar_saque()
                 tempo_segurando_saque = 0
         else:
+            # A bola segue a mão do sacador CPU
+            bola.x, bola.y = posicao_mao_saque(servidor)
+            bola.vel_x = 0
+            bola.vel_y = 0
+
             timer_saque_cpu += 1
             if timer_saque_cpu >= SAQUE_CPU_DELAY:
                 if random.random() < CHANCE_SAQUE_VIAGEM_CPU:
@@ -1071,42 +1647,82 @@ while rodando:
                     carga_saque = random.uniform(0.5, 0.85)
                     executar_saque()
 
-        desenhar_quadra()
+        atualizar_camera(bola.x, bola.y)
+        desenhar_quadra(camera_x, camera_y)
         for jogador in time_esquerda + time_direita:
-            jogador.desenhar(tela)
-        bola.desenhar(tela)
+            jogador.desenhar(tela, camera_x, camera_y)
+        bola.desenhar(tela, camera_x, camera_y)
 
         if estado == "saque":  # ainda não sacou neste frame
-            # Indicador de força, flutuando acima da cabeça do sacador (acima do rótulo H1/H2/CPU)
+            # Indicador de força ou altura do toss, flutuando acima da cabeça do sacador
             largura_barra = 60
-            x_barra = int(servidor.x + servidor.largura / 2 - largura_barra / 2)
-            y_barra = int(servidor.y - 45)
+            x_barra = int(servidor.x - camera_x + servidor.largura / 2 - largura_barra / 2)
+            y_barra = int(servidor.y - camera_y - 45)
             pygame.draw.rect(tela, BRANCO, (x_barra, y_barra, largura_barra, 10), 2)
-            pygame.draw.rect(tela, (200, 50, 50), (x_barra + 2, y_barra + 2, int((largura_barra - 4) * carga_saque), 6))
+            if carga_toss_viagem > 0:
+                pygame.draw.rect(tela, (60, 180, 255), (x_barra + 2, y_barra + 2, int((largura_barra - 4) * carga_toss_viagem), 6))
+            else:
+                pygame.draw.rect(tela, (200, 50, 50), (x_barra + 2, y_barra + 2, int((largura_barra - 4) * carga_saque), 6))
 
             if servidor.teclas is not None:
-                texto_com_fundo("Esq/Dir: mirar   Segure Pular: força   Solte: sacar", fonte_pequena, ALTURA - 45)
+                texto_com_fundo("Esq/Dir: mover   Pular: saque normal (segure=forca)   Espaco: viagem (segure=altura)", fonte_pequena, ALTURA - 45)
 
-        texto_com_fundo(f"{placar_esquerda}  -  {placar_direita}", fonte_placar, 15)
-        texto_com_fundo(f"Sets: {sets_esquerda} - {sets_direita}", fonte_pequena, 155)
+        if modo_treino:
+            texto_com_fundo("TREINO DE SAQUE", fonte_media, 15)
+            texto_pausa = fonte_pequena.render("ESC/P para pausar", True, BRANCO)
+            fundo_pausa = pygame.Surface((texto_pausa.get_width() + 12, texto_pausa.get_height() + 8))
+            fundo_pausa.set_alpha(140)
+            fundo_pausa.fill((0, 0, 0))
+            tela.blit(fundo_pausa, (5, 6))
+            tela.blit(texto_pausa, (11, 10))
+        else:
+            texto_com_fundo(f"{placar_esquerda}  -  {placar_direita}", fonte_placar, 15)
+            texto_com_fundo(f"Sets: {sets_esquerda} - {sets_direita}", fonte_pequena, 155)
 
     # ============ ESTADO: SAQUE DE VIAGEM (toss no ar, jogador espera pra pular) ============
     elif estado == "saque_viagem":
         teclas_pressionadas = pygame.key.get_pressed()
 
-        # Atualiza a física da bola normalmente durante o toss
-        bola.atualizar(LARGURA, ALTURA - 100)
+        # Permite ao jogador se movimentar atras da linha para ajustar o pulo
+        if servidor.teclas is not None:
+            campo_min, campo_max = limites_campo_atual()
+            mov = 0
+            if teclas_pressionadas[servidor.teclas["esquerda"]]:
+                mov -= 1
+            if teclas_pressionadas[servidor.teclas["direita"]]:
+                mov += 1
+            if mov != 0:
+                servidor.vel_x = mov * servidor.velocidade
+                servidor.x += servidor.vel_x
+                servidor._virado_direita = (mov > 0)
+            elif not saque_viagem_manual:
+                # No toque rapido, acompanha o arco do toss para nao perder a bola
+                alvo_mao_x = bola.x - servidor.largura // 2 - (16 if servidor.lado == "esquerda" else -16)
+                diff = alvo_mao_x - servidor.x
+                if abs(diff) > 2:
+                    passo = max(-5.5, min(5.5, diff))
+                    servidor.x += passo
+                    servidor.vel_x = passo
+                else:
+                    servidor.vel_x = 0
+                servidor._virado_direita = (servidor.lado == "esquerda")
+            else:
+                servidor.vel_x = 0
+                servidor._virado_direita = (servidor.lado == "esquerda")
+            if servidor.lado == "esquerda":
+                servidor.x = max(0, min(servidor.x, campo_min - servidor.largura))
+            else:
+                servidor.x = max(campo_max, min(servidor.x, MUNDO_LARGURA - servidor.largura))
 
-        # Detecta quando a tecla de pulo é solta (ela pode estar pressionada ainda
-        # do carregamento do saque — só aceita novo pulo depois de soltar uma vez)
+        # Atualiza a física da bola normalmente durante o toss
+        bola.atualizar(MUNDO_LARGURA, CHAO_Y)
+
+        # Detecta quando a tecla de pulo é solta
         tecla_pulo_agora = servidor.teclas is not None and teclas_pressionadas[servidor.teclas["pular"]]
         if not tecla_pulo_agora:
             saque_viagem_tecla_liberada = True
 
-        # A bola está subindo: vel_y < 0. Quando ela começa a descer (vel_y >= 0)
-        # o jogador pula automaticamente. Ou o jogador pode pular manualmente,
-        # mas só DEPOIS de ter soltado a tecla pelo menos uma vez.
-        bola_no_apice = bola.vel_y >= 0
+        bola_no_apice = (not saque_viagem_manual) and (bola.vel_y >= 0)
         pular_manual = saque_viagem_tecla_liberada and tecla_pulo_agora
 
         if bola_no_apice or pular_manual:
@@ -1119,54 +1735,93 @@ while rodando:
             servidor._ativar_toque("ataque", frames=60)
             saque_em_andamento = True  # saque nao conta como 1o toque do rally
             estado = "jogando"
+        elif bola.y + bola.raio >= CHAO_Y:
+            saque_em_andamento = True
+            estado = "jogando"
 
         # Desenha a cena durante o toss
+        atualizar_camera(bola.x, bola.y)
         todos_jogadores = time_esquerda + time_direita
-        desenhar_quadra()
+        desenhar_quadra(camera_x, camera_y)
         for jogador in todos_jogadores:
-            jogador.desenhar(tela)
-        bola.desenhar(tela)
-        texto_com_fundo(f"{placar_esquerda}  -  {placar_direita}", fonte_placar, 15)
-        texto_com_fundo(f"Sets: {sets_esquerda} - {sets_direita}", fonte_pequena, 70)
+            jogador.desenhar(tela, camera_x, camera_y)
+        bola.desenhar(tela, camera_x, camera_y)
+        if modo_treino:
+            texto_com_fundo("TREINO DE SAQUE", fonte_media, 15)
+        else:
+            texto_com_fundo(f"{placar_esquerda}  -  {placar_direita}", fonte_placar, 15)
+            texto_com_fundo(f"Sets: {sets_esquerda} - {sets_direita}", fonte_pequena, 70)
         if servidor.teclas is not None:
             texto_com_fundo("Saque de Viagem! Pressione Pular para atacar", fonte_pequena, ALTURA - 45)
 
     # ============ ESTADO: JOGANDO ============
     elif estado == "jogando":
+        if critico_impact_frames > 0:
+            critico_impact_frames -= 1
+            todos_jogadores = time_esquerda + time_direita
+            desenhar_quadra(camera_x, camera_y)
+            for jogador in todos_jogadores:
+                jogador.desenhar(tela, camera_x, camera_y)
+            bola.desenhar(tela, camera_x, camera_y)
+            flash = pygame.Surface((LARGURA, ALTURA))
+            flash.set_alpha(55)
+            flash.fill((255, 245, 200))
+            tela.blit(flash, (0, 0))
+            desenhar_efeito_critico()
+            if modo_treino:
+                texto_com_fundo(f"TREINO DE {treino_tipo.upper()}", fonte_media, 15)
+            else:
+                texto_com_fundo(f"{placar_esquerda}  -  {placar_direita}", fonte_placar, 15)
+                texto_com_fundo(f"Sets: {sets_esquerda} - {sets_direita}", fonte_pequena, 70)
+            pygame.display.flip()
+            relogio.tick(FPS)
+            continue
+
         teclas_pressionadas = pygame.key.get_pressed()
 
         for time in (time_esquerda, time_direita):
             humanos = [j for j in time if j.teclas is not None]
             cpus = [j for j in time if j.teclas is None]
             for jogador in humanos:
-                jogador.atualizar(teclas_pressionadas, LARGURA, ALTURA - 100, bola=bola)
+                jogador.atualizar(teclas_pressionadas, MUNDO_LARGURA, CHAO_Y, bola=bola)
             lado_do_time = time[0].lado if time else None
             numero_toque_estimado = (toques_lado_atual + 1) if lado_do_time == lado_atual else None
-            atualizar_time_cpu(cpus, bola, LARGURA, ALTURA - 100, numero_toque_estimado, todos_time=time)
+            atualizar_time_cpu(cpus, bola, MUNDO_LARGURA, CHAO_Y, numero_toque_estimado, todos_time=time)
 
-        bola.atualizar(LARGURA, ALTURA - 100)
+        bola.atualizar(MUNDO_LARGURA, CHAO_Y)
 
-        lado_da_bola = "esquerda" if bola.x < LARGURA // 2 else "direita"
+        lado_da_bola = "esquerda" if bola.x < MUNDO_LARGURA // 2 else "direita"
         if lado_da_bola != lado_atual:
             lado_atual = lado_da_bola
             toques_lado_atual = 0
             jogador_primeiro_toque = None
+            for _j in (time_esquerda if lado_da_bola == "esquerda" else time_direita):
+                _j.ultimo_tipo_levantamento = None
+                _j.jogada_planejada = None
 
         todos_jogadores = time_esquerda + time_direita
         ultimo_duplo_toque_lado = None  # lado do jogador que cometeu duplo toque neste frame
         for jogador in todos_jogadores:
             estava_bloqueando = jogador.bloqueando
             numero_toque = toques_lado_atual + 1 if jogador.lado == lado_atual else None
-            toque = bola.colidir_com_jogador(jogador, numero_toque=numero_toque)
+            toque = bola.colidir_com_jogador(jogador, numero_toque=numero_toque, largura_mundo=MUNDO_LARGURA)
             if toque == "toque_duplo":
                 # Falta: mesmo jogador tocou a bola duas vezes seguidas → ponto pro adversário
                 ultimo_duplo_toque_lado = jogador.lado
             elif toque:
                 if jogador.atacando:
                     jogador.iniciar_corte()   # attack apenas para cortadas
+                    if bola.ultimo_ataque_critico:
+                        critico_impact_frames = 2
+                        critico_slowmo_frames = 10
+                        critico_texto_timer = 35
+                        critico_texto_x = bola.x
+                        critico_texto_y = bola.y - 18
                 else:
                     jogador.iniciar_toque()   # apenas para toques normais (não ataques)
                 ultimo_toque_lado = jogador.lado
+                if modo_treino and treino_tipo == "defesa":
+                    treino_defendeu = True
                 # Toque de bloqueio não conta como um dos 3 toques do time (regra real do vôlei)
                 if jogador.lado == lado_atual and not estava_bloqueando:
                     if saque_em_andamento:
@@ -1179,69 +1834,108 @@ while rodando:
 
         bola.colidir_com_rede(REDE_X, REDE_Y, REDE_LARGURA, REDE_ALTURA)
 
-        ponto_para = None
-        ultimo_ponto_foi_fora = False      # reseta a cada frame dentro do estado jogando
-        ultimo_ponto_foi_duplo_toque = False  # idem
-        if ultimo_duplo_toque_lado is not None:
-            # Falta por duplo toque: ponto para o time adversário
-            ponto_para = "direita" if ultimo_duplo_toque_lado == "esquerda" else "esquerda"
-            ultimo_ponto_foi_duplo_toque = True
-        elif toques_lado_atual > 3:
-            ponto_para = "direita" if lado_atual == "esquerda" else "esquerda"
-        elif bola.y + bola.raio >= ALTURA - 100:
-            dentro_da_quadra = CAMPO_X_MIN <= bola.x <= CAMPO_X_MAX
-            if dentro_da_quadra:
-                ponto_para = "direita" if bola.x < LARGURA // 2 else "esquerda"
-            else:
-                # Bola caiu fora da linha: falta de quem bateu por último, ponto pro outro time
-                ponto_para = "direita" if ultimo_toque_lado == "esquerda" else "esquerda"
-                ultimo_ponto_foi_fora = True
-
-        if ponto_para in ("esquerda", "direita"):
-            if ponto_para == "esquerda":
-                placar_esquerda += 1
-            else:
-                placar_direita += 1
-            som_ponto.play()
-            juiz_pose = "aponta_esquerda" if ponto_para == "esquerda" else "aponta_direita"
-
-            diferenca = abs(placar_esquerda - placar_direita)
-            if (placar_esquerda >= PONTOS_POR_SET or placar_direita >= PONTOS_POR_SET) and diferenca >= 2:
-                if placar_esquerda > placar_direita:
-                    sets_esquerda += 1
+        if modo_treino:
+            if bola.y + bola.raio >= CHAO_Y:
+                campo_min, campo_max = limites_campo_atual()
+                if treino_tipo == "saque":
+                    if bola.x > REDE_X + REDE_LARGURA and bola.x <= campo_max:
+                        treino_feedback = "BOLA DENTRO!"
+                    elif bola.x <= REDE_X + REDE_LARGURA:
+                        treino_feedback = "NAO PASSOU A REDE"
+                    else:
+                        treino_feedback = "BOLA FORA!"
+                elif treino_tipo == "ataque":
+                    if bola.x > REDE_X + REDE_LARGURA and bola.x <= campo_max:
+                        treino_feedback = "OTIMO ATAQUE!"
+                    elif bola.x > campo_max:
+                        treino_feedback = "BOLA FORA!"
+                    else:
+                        treino_feedback = "TENTE DE NOVO!"
+                else:  # defesa
+                    treino_feedback = "BOA DEFESA!" if treino_defendeu else "BOLA CAIU!"
+                treino_timer_espera = 120  # 2 segundos a 60 FPS
+                estado = "treino_espera"
+        else:
+            ponto_para = None
+            ultimo_ponto_foi_fora = False      # reseta a cada frame dentro do estado jogando
+            ultimo_ponto_foi_duplo_toque = False  # idem
+            if ultimo_duplo_toque_lado is not None:
+                # Falta por duplo toque: ponto para o time adversário
+                ponto_para = "direita" if ultimo_duplo_toque_lado == "esquerda" else "esquerda"
+                ultimo_ponto_foi_duplo_toque = True
+            elif toques_lado_atual > 3:
+                ponto_para = "direita" if lado_atual == "esquerda" else "esquerda"
+            elif bola.y + bola.raio >= CHAO_Y:
+                campo_min, campo_max = limites_campo_atual()
+                dentro_da_quadra = campo_min <= bola.x <= campo_max
+                if dentro_da_quadra:
+                    ponto_para = "direita" if bola.x < MUNDO_LARGURA // 2 else "esquerda"
                 else:
-                    sets_direita += 1
-                estado = "fim_set"
-            else:
-                proximo_saque_lado = ponto_para
-                timer_pausa_ponto = PAUSA_PONTO_FRAMES
-                estado = "ponto_marcado"
+                    # Bola caiu fora da linha: falta de quem bateu por último, ponto pro outro time
+                    ponto_para = "direita" if ultimo_toque_lado == "esquerda" else "esquerda"
+                    ultimo_ponto_foi_fora = True
+
+            if ponto_para in ("esquerda", "direita"):
+                if ponto_para == "esquerda":
+                    placar_esquerda += 1
+                else:
+                    placar_direita += 1
+                som_ponto.play()
+                juiz_pose = "aponta_esquerda" if ponto_para == "esquerda" else "aponta_direita"
+
+                diferenca = abs(placar_esquerda - placar_direita)
+                if (placar_esquerda >= PONTOS_POR_SET or placar_direita >= PONTOS_POR_SET) and diferenca >= 2:
+                    if placar_esquerda > placar_direita:
+                        sets_esquerda += 1
+                    else:
+                        sets_direita += 1
+                    estado = "fim_set"
+                else:
+                    proximo_saque_lado = ponto_para
+                    timer_pausa_ponto = PAUSA_PONTO_FRAMES
+                    estado = "ponto_marcado"
+
+        atualizar_camera(bola.x, bola.y)
 
         if estado == "jogando":
-            desenhar_quadra()
+            desenhar_quadra(camera_x, camera_y)
             for jogador in todos_jogadores:
-                jogador.desenhar(tela)
-            bola.desenhar(tela)
+                jogador.desenhar(tela, camera_x, camera_y)
+            bola.desenhar(tela, camera_x, camera_y)
+            desenhar_efeito_critico()
 
-            texto_com_fundo(f"{placar_esquerda}  -  {placar_direita}", fonte_placar, 15)
-            texto_com_fundo(f"Sets: {sets_esquerda} - {sets_direita}", fonte_pequena, 70)
+            if modo_treino:
+                texto_com_fundo(f"TREINO DE {treino_tipo.upper()}", fonte_media, 15)
+            else:
+                texto_com_fundo(f"{placar_esquerda}  -  {placar_direita}", fonte_placar, 15)
+                texto_com_fundo(f"Sets: {sets_esquerda} - {sets_direita}", fonte_pequena, 70)
             texto_pausa = fonte_pequena.render("ESC/P para pausar", True, BRANCO)
             fundo_pausa = pygame.Surface((texto_pausa.get_width() + 12, texto_pausa.get_height() + 8))
             fundo_pausa.set_alpha(140)
             fundo_pausa.fill((0, 0, 0))
             tela.blit(fundo_pausa, (5, 6))
             tela.blit(texto_pausa, (11, 10))
+        elif estado == "treino_espera":
+            desenhar_quadra(camera_x, camera_y)
+            for jogador in todos_jogadores:
+                jogador.desenhar(tela, camera_x, camera_y)
+            bola.desenhar(tela, camera_x, camera_y)
+            desenhar_efeito_critico()
+            texto_com_fundo(f"TREINO DE {treino_tipo.upper()}", fonte_media, 15)
+            if treino_feedback:
+                texto_com_fundo(treino_feedback, fonte_grande, 140)
         elif estado == "fim_set":
-            desenhar_quadra()
+            desenhar_quadra(camera_x, camera_y)
             texto_com_fundo("FIM DO SET!", fonte_grande, 150)
             texto_com_fundo(f"Sets: {sets_esquerda} - {sets_direita}", fonte_media, 255)
             if not (sets_esquerda >= SETS_PARA_VENCER or sets_direita >= SETS_PARA_VENCER):
-                texto_com_fundo("Pressione ESPAÇO para o próximo set", fonte_pequena, 315)
+                texto_com_fundo("Pressione ESPAÇO/Clique para o próximo set (troca de lados)", fonte_pequena, 315)
         elif estado == "ponto_marcado":
-            desenhar_quadra()
+            desenhar_quadra(camera_x, camera_y)
             for jogador in todos_jogadores:
-                jogador.desenhar(tela)
-            bola.desenhar(tela)
+                jogador.desenhar(tela, camera_x, camera_y)
+            bola.desenhar(tela, camera_x, camera_y)
+            desenhar_efeito_critico()
             texto_com_fundo(f"{placar_esquerda}  -  {placar_direita}", fonte_placar, 15)
             texto_com_fundo(f"Sets: {sets_esquerda} - {sets_direita}", fonte_pequena, 70)
             _msg_ponto = ("PONTO! (DUPLO TOQUE)" if ultimo_ponto_foi_duplo_toque
@@ -1249,15 +1943,45 @@ while rodando:
                           else "PONTO!")
             texto_com_fundo(_msg_ponto, fonte_grande, 140)
 
+    # ============ ESTADO: ESPERA DO TREINO (2 segundos apos bola tocar o chao) ============
+    elif estado == "treino_espera":
+        teclas_pressionadas = pygame.key.get_pressed()
+        for jogador in time_esquerda:
+            jogador.atualizar(teclas_pressionadas, MUNDO_LARGURA, CHAO_Y, bola=bola)
+        bola.atualizar(MUNDO_LARGURA, CHAO_Y)
+        bola.colidir_com_rede(REDE_X, REDE_Y, REDE_LARGURA, REDE_ALTURA)
+        atualizar_camera(bola.x, bola.y)
+
+        desenhar_quadra(camera_x, camera_y)
+        for jogador in time_esquerda:
+            jogador.desenhar(tela, camera_x, camera_y)
+        bola.desenhar(tela, camera_x, camera_y)
+        texto_com_fundo(f"TREINO DE {treino_tipo.upper()}", fonte_media, 15)
+        if treino_feedback:
+            texto_com_fundo(treino_feedback, fonte_grande, 140)
+        texto_pausa = fonte_pequena.render("ESC/P para pausar", True, BRANCO)
+        fundo_pausa = pygame.Surface((texto_pausa.get_width() + 12, texto_pausa.get_height() + 8))
+        fundo_pausa.set_alpha(140)
+        fundo_pausa.fill((0, 0, 0))
+        tela.blit(fundo_pausa, (5, 6))
+        tela.blit(texto_pausa, (11, 10))
+
+        treino_timer_espera -= 1
+        if treino_timer_espera <= 0:
+            iniciar_rodada_treino(reposicionar_jogador=False)
+
     # ============ ESTADO: PONTO MARCADO (pausa curta antes do próximo saque) ============
     elif estado == "ponto_marcado":
         timer_pausa_ponto -= 1
-        desenhar_quadra()
+        desenhar_quadra(camera_x, camera_y)
         for jogador in time_esquerda + time_direita:
-            jogador.desenhar(tela)
-        bola.desenhar(tela)
-        texto_com_fundo(f"{placar_esquerda}  -  {placar_direita}", fonte_placar, 15)
-        texto_com_fundo(f"Sets: {sets_esquerda} - {sets_direita}", fonte_pequena, 70)
+            jogador.desenhar(tela, camera_x, camera_y)
+        bola.desenhar(tela, camera_x, camera_y)
+        if modo_treino:
+            texto_com_fundo("TREINO DE SAQUE", fonte_media, 15)
+        else:
+            texto_com_fundo(f"{placar_esquerda}  -  {placar_direita}", fonte_placar, 15)
+            texto_com_fundo(f"Sets: {sets_esquerda} - {sets_direita}", fonte_pequena, 70)
         _msg_ponto = ("PONTO! (DUPLO TOQUE)" if ultimo_ponto_foi_duplo_toque
                       else "PONTO! (BOLA FORA)" if ultimo_ponto_foi_fora
                       else "PONTO!")
@@ -1268,36 +1992,45 @@ while rodando:
 
     # ============ ESTADO: PAUSADO ============
     elif estado == "pausado":
-        desenhar_quadra()
+        desenhar_quadra(camera_x, camera_y)
         for jogador in time_esquerda + time_direita:
-            jogador.desenhar(tela)
-        bola.desenhar(tela)
+            jogador.desenhar(tela, camera_x, camera_y)
+        bola.desenhar(tela, camera_x, camera_y)
 
         overlay = pygame.Surface((LARGURA, ALTURA))
         overlay.set_alpha(150)
         overlay.fill((0, 0, 0))
         tela.blit(overlay, (0, 0))
 
-        texto_centralizado(f"{placar_esquerda}  -  {placar_direita}", fonte_placar, BRANCO, 20)
-        texto_centralizado("PAUSADO", fonte_grande, BRANCO, 220)
-        texto_centralizado("ESC/P para continuar", fonte_pequena, BRANCO, 310)
-        texto_centralizado("M para voltar ao menu", fonte_pequena, BRANCO, 340)
+        if not modo_treino:
+            texto_centralizado(f"{placar_esquerda}  -  {placar_direita}", fonte_placar, BRANCO, 20)
+        else:
+            texto_centralizado(f"TREINO DE {treino_tipo.upper()}", fonte_media, (180, 220, 255), 30)
+        texto_centralizado("PAUSADO", fonte_grande, BRANCO, 210)
+        desenhar_botao_menu(BTN_PAUSA_CONTINUAR_RECT, "Continuar (ESC/P)",
+                            BTN_PAUSA_CONTINUAR_RECT.collidepoint(mouse_pos),
+                            cor_base=(30, 120, 60, 210), cor_hover=(45, 170, 90, 235), cor_borda=(90, 230, 130))
+        desenhar_botao_menu(BTN_PAUSA_MENU_RECT, "Voltar ao Menu (M)",
+                            BTN_PAUSA_MENU_RECT.collidepoint(mouse_pos),
+                            cor_base=(130, 35, 35, 210), cor_hover=(190, 50, 50, 235), cor_borda=(240, 100, 100))
 
     # ============ ESTADO: FIM DE SET (chegou aqui direto, fora do estado "jogando") ============
     elif estado == "fim_set":
-        desenhar_quadra()
+        desenhar_quadra(camera_x, camera_y)
         texto_com_fundo("FIM DO SET!", fonte_grande, 150)
         texto_com_fundo(f"Sets: {sets_esquerda} - {sets_direita}", fonte_media, 255)
 
         if sets_esquerda >= SETS_PARA_VENCER or sets_direita >= SETS_PARA_VENCER:
             estado = "fim_jogo"
         else:
-            texto_com_fundo("Pressione ESPAÇO para o próximo set", fonte_pequena, 315)
+            texto_com_fundo("Pressione ESPAÇO/Clique para o próximo set (troca de lados)", fonte_pequena, 315)
 
     # ============ ESTADO: FIM DE JOGO ============
     elif estado == "fim_jogo":
-        desenhar_quadra()
-        vencedor = "ESQUERDA" if sets_esquerda > sets_direita else "DIREITA"
+        desenhar_quadra(camera_x, camera_y)
+        time_venc = time_esquerda if sets_esquerda > sets_direita else time_direita
+        tom_venc = time_venc[0].tom if time_venc else "vermelho"
+        vencedor = f"TIME {NOMES_CORES.get(tom_venc, tom_venc).upper()}"
         texto_com_fundo("FIM DE JOGO!", fonte_grande, 150)
         texto_com_fundo(f"Vencedor: {vencedor}", fonte_media, 255)
         texto_com_fundo(f"Sets: {sets_esquerda} - {sets_direita}", fonte_media, 305)
@@ -1307,6 +2040,10 @@ while rodando:
             texto_com_fundo("Pressione ESPAÇO para voltar ao menu", fonte_pequena, 365)
 
     pygame.display.flip()
-    relogio.tick(FPS)
+    if critico_slowmo_frames > 0 and estado in ("jogando", "treino_espera", "ponto_marcado"):
+        critico_slowmo_frames -= 1
+        relogio.tick(22)
+    else:
+        relogio.tick(FPS)
 
 pygame.quit()
