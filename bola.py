@@ -54,6 +54,8 @@ def _carregar_sons():
     return _cache_sons
 
 class Bola:
+    sons_habilitados = True
+
     def __init__(self, x, y):
         self.x = x
         self.y = y
@@ -67,6 +69,10 @@ class Bola:
         self.contatos = {}
         self.ultimo_tocador_id = None
         self.ultimo_ataque_critico = False
+        self.ultimo_ataque_kmh = 0
+        self.ultimo_ataque_altura_m = 0.0
+        self.ultimo_ataque_pico = False
+        self._limite_extra = 1.0
         self._imunidade_toque = {}
 
         self.frames = _carregar_frames()
@@ -75,7 +81,7 @@ class Bola:
         self.contador_anim = 0
 
     def limitar_velocidade(self):
-        limite = self.velocidade_maxima * 1.35 if self.ultimo_ataque_critico else self.velocidade_maxima
+        limite = self.velocidade_maxima * self._limite_extra
         self.vel_x = max(-limite, min(limite, self.vel_x))
         self.vel_y = max(-limite, min(limite, self.vel_y))
 
@@ -103,7 +109,7 @@ class Bola:
         if self.y + self.raio >= altura_chao:
             self.y = altura_chao - self.raio
             self.vel_y = -self.vel_y * self.amortecimento
-            if self.sons["quique_chao"]: self.sons["quique_chao"].play()
+            if Bola.sons_habilitados and self.sons["quique_chao"]: self.sons["quique_chao"].play()
 
         if self.x - self.raio <= 0:
             self.x = self.raio
@@ -145,6 +151,10 @@ class Bola:
 
         if toque_novo:
             self.ultimo_ataque_critico = False
+            self.ultimo_ataque_kmh = 0
+            self.ultimo_ataque_altura_m = 0.0
+            self.ultimo_ataque_pico = False
+            self._limite_extra = 1.0
             # --- Toque voluntario: sem botao pressionado, bola passa pelo jogador ---
             # IMPORTANTE: nao atualiza contatos aqui — assim quando pode_tocar virar
             # True na proxima frame a deteccao ainda funcionara (tocando_antes=False).
@@ -216,12 +226,36 @@ class Bola:
                         fator_fechado *= 0.45
 
                     vel_x_base = vx_longo + (vx_curto - vx_longo) * fator_fechado
+                    bonus_passada = getattr(jogador, "bonus_passada", 0.0)
+                    vel_x_base *= (1.0 + 0.16 * bonus_passada)
                     vel_y = vy_longo + (vy_curto - vy_longo) * fator_fechado
+                    if vel_y > 0 and bonus_passada > 0:
+                        vel_y *= (1.0 + 0.10 * bonus_passada)
+
+                    # Sweet spot no pico do pulo (estilo The Spike)
+                    if not jogador.no_chao and abs(jogador.vel_y) <= 2.8:
+                        self.ultimo_ataque_pico = True
+                        vel_x_base *= 1.12
+                        if vel_y > 0:
+                            vel_y *= 1.15
+                        self._limite_extra = max(self._limite_extra, 1.18)
+                    elif not jogador.no_chao and abs(jogador.vel_y) > 6.8:
+                        vel_x_base *= 0.90
+
                     vel_x = direcao_time * vel_x_base + jogador.vel_x * 0.2
+                    if bonus_passada > 0:
+                        self._limite_extra = max(self._limite_extra, 1.0 + 0.16 * bonus_passada)
                     if fator_fechado >= 0.65 and dist_rede <= 230 and vel_y > 1.0:
                         self.ultimo_ataque_critico = True
+                        self._limite_extra = max(self._limite_extra, 1.35)
                         vel_x *= 1.35
                         vel_y = vel_y * 1.7 + 4.0
+
+                    vel_mag = ((vel_x * self.escala_vel) ** 2 + (vel_y * self.escala_vel) ** 2) ** 0.5
+                    self.ultimo_ataque_kmh = int(round(vel_mag * 4.8))
+                    chao_est = getattr(jogador, "y_inicial", 446) + jogador.altura
+                    altura_px = max(0.0, chao_est - self.y)
+                    self.ultimo_ataque_altura_m = round(1.50 + altura_px * 0.008, 2)
 
                 # ============================================================
                 # LEVANTAMENTO ALTO (para o Ponteiro): perto da linha dos 3 (~220px da rede)
@@ -346,7 +380,7 @@ class Bola:
                 jogador.tipo_toque_ativo = None
 
             self.limitar_velocidade()
-            if self.sons["toque_jogador"]: self.sons["toque_jogador"].play()
+            if Bola.sons_habilitados and self.sons["toque_jogador"]: self.sons["toque_jogador"].play()
 
         self.contatos[id(jogador)] = tocando_agora
         return toque_novo
@@ -375,7 +409,7 @@ class Bola:
                 self.vel_y = -abs(self.vel_y) * 0.6
 
             self.limitar_velocidade()
-            if self.sons["toque_rede"]: self.sons["toque_rede"].play()
+            if Bola.sons_habilitados and self.sons["toque_rede"]: self.sons["toque_rede"].play()
 
     def desenhar(self, tela, camera_x=0, camera_y=0):
         sprite = self.frames[self.frame_index]

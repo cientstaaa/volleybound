@@ -195,6 +195,9 @@ class Jogador:
         self._anim_serve_tick    = 0
         self.preparando_pulo     = False
         self.sacando_anim        = False
+        self.carga_passada       = 0.0
+        self.bonus_passada       = 0.0
+        self.impulso_pulo_x      = 0.0
 
         # Direção visual do peixinho (pode ir para qualquer lado independente do time)
         self.direcao_peixinho = "direita" if self._virado_direita else "esquerda"
@@ -391,7 +394,7 @@ class Jogador:
     # -----------------------------------------------------------------------
     # Atualização do jogador humano
     # -----------------------------------------------------------------------
-    def atualizar(self, teclas_pressionadas, largura_tela, altura_chao, bola=None):
+    def atualizar(self, teclas_pressionadas, largura_tela, altura_chao, bola=None, preparo_ataque=True, assist_recepcao=True):
         meio = largura_tela // 2
 
         # --- Decrementa janela de toque voluntario ---
@@ -435,6 +438,9 @@ class Jogador:
         if teclas_pressionadas[self.teclas["direita"]]:
             self.x += self.velocidade
             self.vel_x = self.velocidade
+        if not self.no_chao and abs(self.impulso_pulo_x) > 0.1:
+            self.x += self.impulso_pulo_x
+            self.impulso_pulo_x *= 0.92
 
         tecla_pular    = self.teclas["pular"]
         tecla_bloquear = self.teclas.get("bloquear")  # Space/RShift: toque_ar no ar
@@ -545,33 +551,74 @@ class Jogador:
                     self._ativar_toque("recepcao", frames=40)
                     self.timer_toque = 14
 
-            # W/Cima -> preparacao (Pattack) + pulo; perto da rede -> bloqueio imediato
+            # Assistencia na recepcao: segurando o botao de recepcao, anda ate onde a bola vai cair no proprio lado
+            if assist_recepcao and recepcao_pressionada_agora and bola is not None and not self.preparando_pulo:
+                bola_meu_lado = (self.lado == "esquerda" and bola.x < meio) or (self.lado == "direita" and bola.x >= meio)
+                if bola_meu_lado:
+                    alvo_x = _prever_pouso_x(bola, altura_chao - 24)
+                    if self.lado == "esquerda":
+                        alvo_x = max(self.largura // 2, min(alvo_x, meio - self.largura // 2 - 5))
+                    else:
+                        alvo_x = max(meio + self.largura // 2 + 5, min(alvo_x, largura_tela - self.largura // 2))
+                    diff = alvo_x - (self.x + self.largura / 2)
+                    if abs(diff) > 8:
+                        dir_a = 1 if diff > 0 else -1
+                        self.x += dir_a * self.velocidade
+                        self.vel_x = dir_a * self.velocidade
+                    if not self.pode_tocar:
+                        self._ativar_toque("recepcao", frames=15)
+
+            # W/Cima -> 1o aperto: passada/preparacao (Pattack); 2o aperto: pulo; perto da rede: bloqueio
             if pular_apertado_este_frame:
-                if perto_rede:
+                if perto_rede and not self.preparando_pulo:
                     self.vel_y = self.forca_pulo
                     self.no_chao = False
                     self.atacando   = False
                     self.bloqueando = True
                     self.preparando_pulo = False
+                    self.carga_passada = 0.0
+                    self.bonus_passada = 0.0
+                    self.impulso_pulo_x = 0.0
                     self._anim_block_frame = 0
                     self._anim_block_tick  = 0
                     self._ativar_toque("bloqueio", frames=30)
-                else:
-                    self.preparando_pulo = True
-                    self._anim_pattack_frame = 0
-                    self._anim_pattack_tick  = 0
-                    self._pular_solto_durante_prep = False
-
-            if self.preparando_pulo:
-                self._avancar_trava_ultimo("_anim_pattack_frame", "_anim_pattack_tick", FRAMES_PATTACK, 2)
-                if not pular_pressionado_agora:
-                    self._pular_solto_durante_prep = True
-                if self._pular_solto_durante_prep and self._anim_pattack_frame >= FRAMES_PATTACK - 1:
+                elif not preparo_ataque:
                     self.preparando_pulo = False
+                    self.carga_passada = 0.0
+                    self.bonus_passada = 0.0
+                    self.impulso_pulo_x = 0.0
                     self.vel_y = self.forca_pulo
                     self.no_chao = False
                     self.atacando = False
                     self.bloqueando = False
+                elif self.preparando_pulo:
+                    self.preparando_pulo = False
+                    self.bonus_passada = self.carga_passada
+                    self.vel_y = self.forca_pulo * (1.0 + 0.16 * self.bonus_passada)
+                    if abs(self.vel_x) > 1:
+                        dir_imp = 1 if self.vel_x > 0 else -1
+                        self.impulso_pulo_x = dir_imp * (2.2 + 1.8 * self.bonus_passada)
+                    else:
+                        self.impulso_pulo_x = 0.0
+                    self.carga_passada = 0.0
+                    self.no_chao = False
+                    self.atacando = False
+                    self.bloqueando = False
+                else:
+                    self.preparando_pulo = True
+                    self.carga_passada = 0.0
+                    self._anim_pattack_frame = 0
+                    self._anim_pattack_tick  = 0
+                    self._prep_pulo_timer    = 0
+
+            if self.preparando_pulo:
+                self._avancar_trava_ultimo("_anim_pattack_frame", "_anim_pattack_tick", FRAMES_PATTACK, 5)
+                passo_carga = 0.045 if abs(self.vel_x) > 1 else 0.032
+                self.carga_passada = min(1.0, self.carga_passada + passo_carga)
+                self._prep_pulo_timer = getattr(self, "_prep_pulo_timer", 0) + 1
+                if self._prep_pulo_timer > 120:
+                    self.preparando_pulo = False
+                    self.carga_passada = 0.0
 
         else:
             # --- ACOES NO AR ---
@@ -620,6 +667,9 @@ class Jogador:
                 self.pode_tocar       = False
                 self.tipo_toque_ativo = None
                 self.preparando_pulo  = False
+                self.carga_passada    = 0.0
+                self.bonus_passada    = 0.0
+                self.impulso_pulo_x   = 0.0
                 self._anim_attack_frame = 0
                 self._anim_block_frame  = 0
                 self._anim_dive_frame   = 0
@@ -833,13 +883,16 @@ class Jogador:
         sprite = self._sprite_atual()
         tela.blit(sprite, (self.x - camera_x, self.y - camera_y))
 
-        fonte = _obter_fonte()
-        cor_rotulo = (255, 255, 255) if self.teclas is None else (255, 255, 0)
-        texto = fonte.render(self.rotulo, True, cor_rotulo)
-        fundo = pygame.Surface((texto.get_width() + 6, texto.get_height() + 2))
-        fundo.set_alpha(140)
-        fundo.fill((0, 0, 0))
-        pos_x = self.x - camera_x + self.largura // 2 - texto.get_width() // 2
-        pos_y = self.y - camera_y - 22
-        tela.blit(fundo, (pos_x - 3, pos_y - 1))
-        tela.blit(texto, (pos_x, pos_y))
+        if self.teclas is not None:
+            cor_seta = (235, 60, 60) if self.rotulo.startswith("P2") else (60, 150, 255)
+            cx = int(self.x - camera_x + self.largura // 2)
+            cy = int(self.y - camera_y - 12)
+            pts = [(cx - 7, cy - 6), (cx, cy + 2), (cx + 7, cy - 6)]
+            pygame.draw.lines(tela, (10, 10, 10), False, [(px, py + 1) for px, py in pts], 5)
+            pygame.draw.lines(tela, cor_seta, False, pts, 3)
+
+        if self.preparando_pulo and self.no_chao:
+            bx = int(self.x - camera_x + self.largura // 2 - 22)
+            by = int(self.y - camera_y - 26)
+            pygame.draw.rect(tela, (255, 255, 255), (bx, by, 44, 6), 1)
+            pygame.draw.rect(tela, (255, 175, 40), (bx + 1, by + 1, int(42 * self.carga_passada), 4))
