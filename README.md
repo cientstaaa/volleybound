@@ -1,6 +1,22 @@
 # 🏐 VolleyBound
 
-**Jogo de vôlei 2D** feito em Python com Pygame — disponível para **PC (Windows)** e **Android**!
+**Jogo de vôlei 2D (3v3)** feito em Python com Pygame — disponível para **PC (Windows)** e **Android**!
+
+<p align="center">
+  <img src="docs/screenshots/gameplay.gif" alt="VolleyBound Gameplay" width="660" />
+</p>
+
+---
+
+## 📸 Capturas de Tela
+
+| Partida 3v3 (Praia) | Ataque Crítico (Ginásio) |
+|---|---|
+| ![Partida 3v3 na Praia](docs/screenshots/02_partida_praia.png) | ![Ataque Crítico](docs/screenshots/03_ataque_critico.png) |
+
+| Chaveamento do Torneio | Modo Treino |
+|---|---|
+| ![Chaveamento do Torneio](docs/screenshots/01_torneio_chave.png) | ![Modo Treino](docs/screenshots/04_treino_ataque.png) |
 
 ---
 
@@ -22,41 +38,41 @@
 | Ação | Jogador 1 | Jogador 2 |
 |------|-----------|-----------|
 | Mover | `A` / `D` | `←` / `→` |
-| Pular | `W` | `↑` |
-| Recepção | `S` | `↓` |
+| Passada / Pular / Atacar | `W` | `↑` |
+| Recepção (segure p/ assistência) | `S` | `↓` |
 | Peixinho | `Q` | `Ctrl Dir` |
-| Bloqueio / Ataque | `Espaço` | `Shift Dir` |
+| Saque Viagem / Set no ar | `Espaço` | `Shift Dir` |
 | Pausar | `ESC` ou `P` | — |
 
 ### Android (Touch)
 - **Joystick** horizontal na esquerda
 - **Botões contextuais** na direita:
-  - No chão: **Peixinho**, **Pular**, **Recepção**
+  - No saque: **Sacar** e **Viagem**
+  - No chão: **Peixinho**, **Pular**, **Rec**
   - No ar: **Atacar**, **Set**
 
 ---
 
 ## 🏆 Modos de Jogo
 
-### Partida Rápida
-Jogue uma partida contra a CPU ou com um amigo no mesmo dispositivo.
+### Partida Rápida (3v3)
+Jogue em quadras com câmera 2D (Ginásio, Aeroporto, Praça e Praia — dia e noite) contra a CPU ou com um amigo no mesmo dispositivo, escolhendo entre **Ponteiro** ou **Central**.
 
 ### Torneio
-Enfrente uma sequência de adversários cada vez mais fortes. Vença todas as rodadas para ser o campeão!
+Chaveamento eliminatório com **8 equipes** (Quartas de Final, Semifinal e Final), sorteio de chaves e botão de reset de chave. Vença todas as fases para levantar o troféu!
+
+### Treino
+Treine **Saque**, **Ataque** (com marcador de queda no chão) e **Defesa** sem pressão de placar.
 
 ---
 
-## ⚙️ Mecânicas
+## ⚙️ Mecânicas (v2.2)
 
-- Cada time tem até **3 toques** para devolver a bola
-- **Saque**: segure Pular para carregar a força, solte para sacar
-- **Saque de Viagem**: segure por mais tempo — a bola sobe e o jogador pula pra cortar!
-- **Recepção**: defenda a bola levantando-a pro seu lado
-- **Peixinho**: mergulhe pra salvar bolas difíceis
-- **Ataque**: pule perto da rede e corte a bola pro lado adversário
-- **Set**: no ar, levante a bola pro atacante finalizar
-- Primeiro a **25 pontos** (com 2 de diferença) vence o set
-- Melhor de **3 sets** vence a partida
+- **Sistema 3v3 completo**: Ponteiro, Central (bola rápida colada na rede) e Levantador (alterna levantamento alto, rápido e bola de segunda) com rotação em quadra e troca de lado ao fim do set.
+- **Passada e Ataque Dinâmico**: preparação em 3 toques (`Pattack` → pulo → cortada) com bônus de altura e potência; bater no pico do pulo aumenta a velocidade (`km/h`) e ataques fechados perto da rede ativam **Acerto Crítico** com impact frame.
+- **Barra de Stamina**: recepções em pé gastam stamina proporcional à força da bola (se zerar, a defesa quebra); **Peixinho** custa `0` stamina.
+- **Configurações**: acesse a engrenagem no Menu ou no Pause para ligar/desligar **Sons**, **Preparo para Ataque** e **Assistência na Recepção**.
+- Primeiro a **15 pontos** (com 2 de diferença) vence o set; melhor de **3 sets** vence a partida.
 
 ---
 
@@ -65,10 +81,11 @@ Enfrente uma sequência de adversários cada vez mais fortes. Vença todas as ro
 ### Estrutura do Projeto
 ```
 volleybound/
-├── bola.py              # Lógica da bola (compartilhado)
-├── jogador.py           # Lógica do jogador (compartilhado)
+├── bola.py              # Física da bola, ataques e colisões (compartilhado)
+├── jogador.py           # Sprites, animações, passada e IA 3v3 (compartilhado)
 ├── constantes.py        # Constantes do jogo (compartilhado)
 ├── assets/              # Sprites, sons e fundos
+├── docs/screenshots/    # Capturas de tela e GIF de gameplay
 ├── android/             # Versão Android
 │   ├── main_android.py
 │   ├── buildozer.spec
