@@ -657,6 +657,10 @@ def iniciar_saque(lado_do_saque):
         jogador.bloqueando = False
         jogador.mergulhando = False
         jogador.deslizando = False
+        jogador.preparando_pulo = False
+        jogador.sacando_anim = False
+        jogador._anim_serve_frame = 0
+        jogador._anim_serve_tick = 0
         jogador.tempo_recuperacao = 0
         jogador.pode_tocar = False
         jogador.tipo_toque_ativo = None
@@ -690,6 +694,7 @@ def iniciar_saque(lado_do_saque):
     atualizar_camera(bola.x, bola.y, instantaneo=True)
 
     carga_saque = 0.0
+    saque_normal_carga = 0.0
     carga_toss_viagem = 0.0
     tempo_segurando_viagem = 0
     saque_viagem_manual = False
@@ -715,7 +720,7 @@ def posicao_mao_saque(jogador):
     offset_x = 16 if jogador._virado_direita else -16
     return jogador.x + jogador.largura // 2 + offset_x, jogador.y + int(jogador.altura * 0.63)
 
-def executar_saque():
+def executar_saque(carga_override=None):
     """Lança a bola a partir da posição e força atuais do saque.
     Usa um piso de força mínima pra garantir que o saque sempre cruze a rede,
     mesmo se a tecla for solta quase imediatamente."""
@@ -726,7 +731,8 @@ def executar_saque():
         dist_extra = max(0.0, (campo_min - servidor.largura) - servidor.x)
     else:
         dist_extra = max(0.0, servidor.x - campo_max)
-    carga_efetiva = CARGA_MINIMA_EFETIVA + carga_saque * (1 - CARGA_MINIMA_EFETIVA)
+    carga_usada = carga_saque if carga_override is None else carga_override
+    carga_efetiva = CARGA_MINIMA_EFETIVA + carga_usada * (1 - CARGA_MINIMA_EFETIVA)
     magnitude_x = 17.5 + carga_efetiva * 4.5 + angulo_saque * 3.5 + min(3.5, dist_extra * 0.009)
     bola.vel_x = direcao_base * magnitude_x
     bola.vel_y = -(12.5 + carga_efetiva * 2.5 + min(4.2, dist_extra * 0.011))
@@ -738,6 +744,23 @@ def executar_saque():
     # Registra o sacador como último tocador (evita duplo toque imediato)
     bola.ultimo_tocador_id = id(servidor)
     estado = "jogando"
+
+def iniciar_saque_normal_anim():
+    """Inicia a animacao de saque normal (8 frames):
+    - Inicia no frame 0 e lanca a bola de leve pra cima.
+    - Bloqueia controle do jogador ate a batida na queda da bola."""
+    global bola, estado, saque_normal_carga
+    saque_normal_carga = carga_saque
+    servidor.vel_x = 0
+    servidor.vel_y = 0
+    servidor._virado_direita = (servidor.lado == "esquerda")
+    servidor.sacando_anim = True
+    servidor._anim_serve_frame = 0
+    servidor._anim_serve_tick = 0
+    bola.x, bola.y = posicao_mao_saque(servidor)
+    bola.vel_x = 0
+    bola.vel_y = -6.5
+    estado = "saque_normal_anim"
 
 def iniciar_saque_viagem(pular_ja_solta=False, carga_toss=0.0, manual=False):
     """Saque de viagem: lanca a bola para cima ('toss').
@@ -1221,7 +1244,7 @@ while rodando:
     mouse_pos = _escalar_pos_mouse(pygame.mouse.get_pos())
     touch_controls.update()
     _hum = _humano_ativo()
-    _em_partida_ativa = estado in ("jogando", "saque", "saque_viagem", "treino_espera")
+    _em_partida_ativa = estado in ("jogando", "saque", "saque_normal_anim", "saque_viagem", "treino_espera")
     for evento in pygame.event.get():
         if evento.type == pygame.QUIT:
             rodando = False
@@ -1937,7 +1960,7 @@ while rodando:
                 carga_saque = min(1.0, carga_saque + CARGA_SAQUE_PASSO)
             else:
                 if carga_saque > 0:
-                    executar_saque()
+                    iniciar_saque_normal_anim()
                 tempo_segurando_saque = 0
         else:
             # A bola segue a mão do sacador CPU
@@ -1952,7 +1975,7 @@ while rodando:
                 else:
                     angulo_saque = random.uniform(-0.3, 0.3)
                     carga_saque = random.uniform(0.5, 0.85)
-                    executar_saque()
+                    iniciar_saque_normal_anim()
 
         atualizar_camera(bola.x, bola.y)
         desenhar_quadra(camera_x, camera_y)
@@ -1984,6 +2007,35 @@ while rodando:
             pygame.draw.rect(tela, (80, 150, 255), BTN_PAUSA_CANTO_RECT, 2, border_radius=8)
             pygame.draw.rect(tela, BRANCO, (BTN_PAUSA_CANTO_RECT.x + 12, BTN_PAUSA_CANTO_RECT.y + 10, 7, 22))
             pygame.draw.rect(tela, BRANCO, (BTN_PAUSA_CANTO_RECT.x + 25, BTN_PAUSA_CANTO_RECT.y + 10, 7, 22))
+        else:
+            texto_com_fundo(f"{placar_esquerda}  -  {placar_direita}", fonte_placar, 15)
+            texto_com_fundo(f"Sets: {sets_esquerda} - {sets_direita}", fonte_pequena, 155)
+
+    # ============ ESTADO: SAQUE NORMAL (animacao 8 frames sem controle) ============
+    elif estado == "saque_normal_anim":
+        bola.atualizar(MUNDO_LARGURA, CHAO_Y)
+        servidor._anim_serve_tick += 1
+        if bola.vel_y < 0:
+            # Subida leve: avanca ate frame 2 (frames 0..2)
+            if servidor._anim_serve_frame < 2 and servidor._anim_serve_tick >= 4:
+                servidor._anim_serve_tick = 0
+                servidor._anim_serve_frame += 1
+        else:
+            # Queda da bola: continua o resto da animacao (frames 3..7) e saca
+            if servidor._anim_serve_frame < 7 and servidor._anim_serve_tick >= 2:
+                servidor._anim_serve_tick = 0
+                servidor._anim_serve_frame += 1
+            if bola.y >= servidor.hitbox_y - 6 or servidor._anim_serve_frame >= 7:
+                executar_saque(carga_override=saque_normal_carga)
+                servidor.sacando_anim = False
+
+        atualizar_camera(bola.x, bola.y)
+        desenhar_quadra(camera_x, camera_y)
+        for jogador in time_esquerda + time_direita:
+            jogador.desenhar(tela, camera_x, camera_y)
+        bola.desenhar(tela, camera_x, camera_y)
+        if modo_treino:
+            texto_com_fundo("TREINO DE SAQUE", fonte_media, 15)
         else:
             texto_com_fundo(f"{placar_esquerda}  -  {placar_direita}", fonte_placar, 15)
             texto_com_fundo(f"Sets: {sets_esquerda} - {sets_direita}", fonte_pequena, 155)

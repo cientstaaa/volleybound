@@ -3,6 +3,7 @@ build/
 bin/
 dist/
 dist_build/
+dist_*/
 __pycache__/
 *.pyc
 *.pyo
