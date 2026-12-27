@@ -10,13 +10,23 @@
 
 ## 📸 Capturas de Tela
 
-| Partida 3v3 (Praia) | Ataque Crítico (Ginásio) |
-|---|---|
-| ![Partida 3v3 na Praia](docs/screenshots/02_partida_praia.png) | ![Ataque Crítico](docs/screenshots/03_ataque_critico.png) |
+### Novidades da v2.3 (Eventos, Loja e Seleção em Quadra)
 
-| Chaveamento do Torneio | Modo Treino |
+| Evento de Natal | Evento de Halloween |
 |---|---|
-| ![Chaveamento do Torneio](docs/screenshots/01_torneio_chave.png) | ![Modo Treino](docs/screenshots/04_treino_ataque.png) |
+| ![Evento de Natal](docs/screenshots/05_evento_natal.png) | ![Evento de Halloween](docs/screenshots/06_evento_halloween.png) |
+
+| Desafio Vôlei de Areia (2v2) | Loja de Acessórios |
+|---|---|
+| ![Desafio Vôlei de Areia 2v2](docs/screenshots/07_evento_praia_2x2.png) | ![Loja de Acessórios](docs/screenshots/08_loja_acessorios.png) |
+
+| Seleção em Quadra (Estilo *The Spike*) | Partida 3v3 (Praia) |
+|---|---|
+| ![Seleção em Quadra](docs/screenshots/09_selecao_quadra.png) | ![Partida 3v3 na Praia](docs/screenshots/02_partida_praia.png) |
+
+| Ataque Crítico (Ginásio) | Chaveamento do Torneio |
+|---|---|
+| ![Ataque Crítico](docs/screenshots/03_ataque_critico.png) | ![Chaveamento do Torneio](docs/screenshots/01_torneio_chave.png) |
 
 ---
 
@@ -39,9 +49,10 @@
 |------|-----------|-----------|
 | Mover | `A` / `D` | `←` / `→` |
 | Passada / Pular / Atacar | `W` | `↑` |
-| Recepção (segure p/ assistência) | `S` | `↓` |
+| Recepção / Largadinha no ar | `S` | `↓` |
 | Peixinho | `Q` | `Ctrl Dir` |
-| Saque Viagem / Set no ar | `Espaço` | `Shift Dir` |
+| Saque Viagem / Flutuante (`S`/`↓` no ar) / Set | `Espaço` | `Shift Dir` |
+| Mira do Levantador | Clique esquerdo na quadra | — |
 | Pausar | `ESC` ou `P` | — |
 
 ### Android (Touch)
@@ -64,15 +75,20 @@ Chaveamento eliminatório com **8 equipes** (Quartas de Final, Semifinal e Final
 ### Treino
 Treine **Saque**, **Ataque** (com marcador de queda no chão) e **Defesa** sem pressão de placar.
 
+### Eventos Temáticos (Natal, Halloween e Vôlei de Areia 2x2)
+Em **Partida → Eventos**, jogue no **Evento de Natal** (4 personagens natalinos na neve), **Evento de Halloween** (4 personagens sombrios na mansão) ou no **Desafio Vôlei de Areia 2x2** clássico na praia.
+
+### Loja e Moedas
+Vença rodadas e títulos no **Torneio** para ganhar moedas e desbloquear **Joelheiras, Manguitos, Óculos e Bonés** na **Loja**, equipando os itens liberados direto na seleção do seu time.
+
 ---
 
-## ⚙️ Mecânicas (v2.2)
+## ⚙️ Mecânicas (v2.3)
 
-- **Sistema 3v3 completo**: Ponteiro, Central (bola rápida colada na rede) e Levantador (alterna levantamento alto, rápido e bola de segunda) com rotação em quadra e troca de lado ao fim do set.
-- **Passada e Ataque Dinâmico**: preparação em 3 toques (`Pattack` → pulo → cortada) com bônus de altura e potência; bater no pico do pulo aumenta a velocidade (`km/h`) e ataques fechados perto da rede ativam **Acerto Crítico** com impact frame.
-- **Barra de Stamina**: recepções em pé gastam stamina proporcional à força da bola (se zerar, a defesa quebra); **Peixinho** custa `0` stamina.
-- **Configurações**: acesse a engrenagem no Menu ou no Pause para ligar/desligar **Sons**, **Preparo para Ataque** e **Assistência na Recepção**.
-- Primeiro a **15 pontos** (com 2 de diferença) vence o set; melhor de **3 sets** vence a partida.
+- **Sistema 3v3 completo e Levantador jogável**: Ponteiro, Central (bola rápida colada na rede) e Levantador (com mira de pico pelo mouse no PC ou toque na quadra no Android) com rotação em quadra, bloqueio na rede pela posição e prioridade de recepção para o fundo.
+- **10 Times com Características Únicas**: cada cor tem estilo próprio (Ataque Forte, Time Alto, Baixo/Pulo Alto, Time Rápido, Peixinho Longo, Ataque Rápido, Peixinho Rápido, Time Agressivo, Levantador Agressivo e Defesa Pura).
+- **Novas Variações e Animações Suavizadas**: **Largadinha** (`S`/`↓` no ar), **Exploração do Bloqueio** (`EXPLOROU!`), **Saque Flutuante** e sprites suavizados com animações dedicadas de pulo, recepção e levantamento.
+- **Barra de Stamina e Configurações**: recepções em pé gastam stamina proporcional à força da bola (**Peixinho** custa `0`); na engrenagem você configura **Sons**, **Preparo para Ataque**, **Assistência na Recepção**, **Pontos por Set** e **Sets para Vencer**.
 
 ---
 

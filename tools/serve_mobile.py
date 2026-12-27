@@ -1,4 +1,4 @@
-﻿import http.server, os, sys
+import http.server, os, sys
 
 PORT = 8000
 BUILD_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "build", "web")

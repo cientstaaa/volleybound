@@ -16,12 +16,15 @@ _ASSET_BASE = os.path.dirname(os.path.abspath(__file__))
 # ---------------------------------------------------------------------------
 # Quantos frames cada animação tem (apenas as que têm múltiplos arquivos)
 FRAMES_IDLE    = 12
-FRAMES_RUN     = 8
-FRAMES_PATTACK = 4
-FRAMES_ATTACK  = 7
-FRAMES_BLOCK   = 6
-FRAMES_DIVE    = 5
-FRAMES_SERVE   = 8
+FRAMES_RUN     = 16
+FRAMES_PATTACK = 7
+FRAMES_ATTACK  = 15
+FRAMES_SET     = 13
+FRAMES_BLOCK   = 11
+FRAMES_DIVE    = 9
+FRAMES_SERVE   = 15
+FRAMES_JUMP    = 7
+FRAMES_RECEPCAO = 9
 
 # Tamanho de cada frame das novas animações
 FRAME_LARGURA = 96
@@ -35,20 +38,9 @@ HITBOX_FATOR_H = 0.72   # ~72 % da altura do frame (ancorado na base)
 # Velocidade de troca de frame (em ticks de jogo)
 # Menor = animação mais rápida
 ANIM_IDLE_TICKS = 6   # ~10 fps  (60/6)
-ANIM_RUN_TICKS  = 4   # ~15 fps  (60/4)
+ANIM_RUN_TICKS  = 2   # ~30 fps  (60/2, corrida suavizada de 16 frames)
 
 # ---------------------------------------------------------------------------
-
-_fonte_rotulo = None
-
-def _obter_fonte():
-    global _fonte_rotulo
-    if _fonte_rotulo is None:
-        try:
-            _fonte_rotulo = pygame.font.SysFont(None, 24)
-        except Exception:
-            _fonte_rotulo = pygame.font.Font(None, 24)
-    return _fonte_rotulo
 
 def _prever_pouso_x(bola, altura_chao, max_frames=200):
     """Simula a física da bola pra frente (sem colisões) e retorna o x aproximado
@@ -112,40 +104,73 @@ def _aplicar_cor_camisa(surface, cor_nova):
     return surface
 
 
-def _carregar_com_cor(caminho, largura, altura, cor_time):
-    """Carrega, escala e aplica o palette swap em um unico passo."""
-    surf = _carregar_e_escalar(caminho, largura, altura)
+ORDEM_ACESSORIOS = ["joelheira", "manguito", "oculos", "bone"]
+_cache_acessorios = {}
+
+def _carregar_acessorio_64(pasta, anim, indice):
+    chave = (pasta, anim, indice)
+    if chave not in _cache_acessorios:
+        arq = os.path.join(_ASSET_BASE, "assets", "acessorios", pasta, f"base_{anim}_{indice}.png")
+        if os.path.exists(arq):
+            _cache_acessorios[chave] = pygame.image.load(arq).convert_alpha()
+        else:
+            _cache_acessorios[chave] = None
+    return _cache_acessorios[chave]
+
+
+def _carregar_com_cor(caminho, largura, altura, cor_time, acessorios=None, anim=None, indice=None):
+    """Carrega o quadro 64x64, troca cor, monta acessorios e so depois escala."""
+    caminho_abs = os.path.join(_ASSET_BASE, caminho)
+    surf = pygame.image.load(caminho_abs).convert_alpha()
     cor_rgb = CORES_RGB.get(cor_time)
     if cor_rgb is not None:
         _aplicar_cor_camisa(surf, cor_rgb)
+    if acessorios and anim is not None and indice is not None:
+        for item in ORDEM_ACESSORIOS:
+            var = acessorios.get(item)
+            if var:
+                ac = _carregar_acessorio_64(f"{item}_{var}", anim, indice)
+                if ac is not None:
+                    surf.blit(ac, (0, 0))
+    if surf.get_size() != (largura, altura):
+        surf = pygame.transform.scale(surf, (largura, altura))
     return surf
 
 
 class Jogador:
-    def __init__(self, x, y, tom, teclas, lado, rotulo="CPU", papel=None):
+    def __init__(self, x, y, tom, teclas, lado, rotulo="CPU", papel=None, acessorios=None,
+                 largura=FRAME_LARGURA, altura=FRAME_ALTURA, skin=None):
         self.x = x
         self.y = y
-        self.largura = FRAME_LARGURA
-        self.altura  = FRAME_ALTURA
+        self.largura = largura
+        self.altura  = altura
 
         # Hitbox de colisão com a bola (menor que o frame, acompanha o corpo visível)
-        self.hitbox_largura  = int(FRAME_LARGURA * HITBOX_FATOR_W)
-        self.hitbox_altura   = int(FRAME_ALTURA  * HITBOX_FATOR_H)
+        self.hitbox_largura  = int(self.largura * HITBOX_FATOR_W)
+        self.hitbox_altura   = int(self.altura  * HITBOX_FATOR_H)
         # Centralizado horizontalmente; ancorado na base do frame verticalmente
-        self.hitbox_offset_x = (FRAME_LARGURA - self.hitbox_largura) // 2
-        self.hitbox_offset_y = FRAME_ALTURA  - self.hitbox_altura
+        self.hitbox_offset_x = (self.largura - self.hitbox_largura) // 2
+        self.hitbox_offset_y = self.altura  - self.hitbox_altura
         self.tom = tom
+        self.skin = skin
         self.teclas = teclas
         self.lado = lado
         self.rotulo = rotulo
         self.papel = papel  # "ponteiro", "central", "levantador" ou None (2v2)
+        self.acessorios = dict(acessorios) if acessorios else {}
         self.ultimo_tipo_levantamento = None
+        self.alvo_levantamento = None  # (x, y) no mundo quando levantador humano mira com o mouse
         self.jogada_planejada = None  # decidida antes do 2o toque para sincronizar pulo do Central
 
         # O personagem olha para a rede: time esquerda → olha direita; time direita → olha esquerda
         self._virado_direita = (lado == "esquerda")
 
         self.velocidade = 7
+        self.alcance_mergulho = 150
+        self.recuperacao_mult = 1.0
+        self.ataque_mult = 1.0
+        self.stamina_res_mult = 1.0
+        self.erro_cpu_mult = 1.0
         self.vel_x = 0
         self.vel_y = 0
         self.gravidade = 0.6
@@ -189,6 +214,12 @@ class Jogador:
         self._anim_attack_tick   = 0
         self._anim_block_frame   = 0
         self._anim_block_tick    = 0
+        self._anim_set_frame     = 0
+        self._anim_set_tick      = 0
+        self._anim_jump_frame    = 0
+        self._anim_jump_tick     = 0
+        self._anim_receive_frame = 0
+        self._anim_receive_tick  = 0
         self._anim_dive_frame    = 0
         self._anim_dive_tick     = 0
         self._anim_serve_frame   = 0
@@ -221,58 +252,53 @@ class Jogador:
     def _carregar_sprites(self):
         tom = self.tom
         W, H = self.largura, self.altura
+        ac = self.acessorios
 
-        # --- Animacoes com multiplos frames ---
-        # Carrega o sprite BASE (camisa magenta) e aplica a cor do time em tempo de carga.
-        # Esquerda e gerada por flip automatico.
-        self._frames_idle_dir = [
-            _carregar_com_cor(f"assets/jogador_base_idle_{i}.png", W, H, tom)
-            for i in range(1, FRAMES_IDLE + 1)
-        ]
+        def _carregar_seq(anim_base, anim_skin, qtd):
+            if self.skin:
+                lista = []
+                i = 1
+                while True:
+                    rel = f"assets/personagens/{self.skin}/{self.skin}_{anim_skin}_{i}.png"
+                    if not os.path.exists(os.path.join(_ASSET_BASE, rel)):
+                        break
+                    lista.append(_carregar_e_escalar(rel, W, H))
+                    i += 1
+                if lista:
+                    return lista
+            return [_carregar_com_cor(f"assets/jogador_base_{anim_base}_{i}.png", W, H, tom, ac, anim_skin, i)
+                    for i in range(1, qtd + 1)]
+
+        self._frames_idle_dir = _carregar_seq("idle", "idle", FRAMES_IDLE)
         self._frames_idle_esq = [_flip(f) for f in self._frames_idle_dir]
 
-        self._frames_run_dir = [
-            _carregar_com_cor(f"assets/jogador_base_run_{i}.png", W, H, tom)
-            for i in range(1, FRAMES_RUN + 1)
-        ]
+        self._frames_run_dir = _carregar_seq("run", "run", FRAMES_RUN)
         self._frames_run_esq = [_flip(f) for f in self._frames_run_dir]
 
-        self._frames_pattack_dir = [
-            _carregar_com_cor(f"assets/jogador_base_pattack_{i}.png", W, H, tom)
-            for i in range(1, FRAMES_PATTACK + 1)
-        ]
+        self._frames_pattack_dir = _carregar_seq("pattack", "Pattack", FRAMES_PATTACK)
         self._frames_pattack_esq = [_flip(f) for f in self._frames_pattack_dir]
 
-        self._frames_attack_dir = [
-            _carregar_com_cor(f"assets/jogador_base_attack_{i}.png", W, H, tom)
-            for i in range(1, FRAMES_ATTACK + 1)
-        ]
+        self._frames_attack_dir = _carregar_seq("attack", "attack", FRAMES_ATTACK)
         self._frames_attack_esq = [_flip(f) for f in self._frames_attack_dir]
 
-        self._frames_block_dir = [
-            _carregar_com_cor(f"assets/jogador_base_block_{i}.png", W, H, tom)
-            for i in range(1, FRAMES_BLOCK + 1)
-        ]
+        self._frames_block_dir = _carregar_seq("block", "block", FRAMES_BLOCK)
         self._frames_block_esq = [_flip(f) for f in self._frames_block_dir]
 
-        self._frames_dive_dir = [
-            _carregar_com_cor(f"assets/jogador_base_dive_{i}.png", W, H, tom)
-            for i in range(1, FRAMES_DIVE + 1)
-        ]
+        self._frames_set_dir = _carregar_seq("set", "set", FRAMES_SET)
+        self._frames_set_esq = [_flip(f) for f in self._frames_set_dir]
+
+        self._frames_dive_dir = _carregar_seq("dive", "dive", FRAMES_DIVE)
         self._frames_dive_esq = [_flip(f) for f in self._frames_dive_dir]
 
-        self._frames_serve_dir = [
-            _carregar_com_cor(f"assets/jogador_base_serve_{i}.png", W, H, tom)
-            for i in range(1, FRAMES_SERVE + 1)
-        ]
+        self._frames_serve_dir = _carregar_seq("serve", "serve", FRAMES_SERVE)
         self._frames_serve_esq = [_flip(f) for f in self._frames_serve_dir]
 
-        # --- Sprites de frame unico ---
-        self._sprite_jump_dir      = _carregar_com_cor("assets/jogador_base_jump.png",      W, H, tom)
-        self._sprite_recepcao_dir  = _carregar_com_cor("assets/jogador_base_recepcao.png",  W, H, tom)
+        # --- Animacoes de pulo (7 frames) e recepcao (9 frames) ---
+        self._frames_jump_dir = _carregar_seq("jump", "jump", FRAMES_JUMP)
+        self._frames_jump_esq = [_flip(f) for f in self._frames_jump_dir]
 
-        self._sprite_jump_esq      = _flip(self._sprite_jump_dir)
-        self._sprite_recepcao_esq  = _flip(self._sprite_recepcao_dir)
+        self._frames_recepcao_dir = _carregar_seq("recepcao", "receive", FRAMES_RECEPCAO)
+        self._frames_recepcao_esq = [_flip(f) for f in self._frames_recepcao_dir]
 
     # -----------------------------------------------------------------------
     # Avanço dos contadores de animação
@@ -281,13 +307,13 @@ class Jogador:
         self._anim_idle_tick += 1
         if self._anim_idle_tick >= ANIM_IDLE_TICKS:
             self._anim_idle_tick = 0
-            self._anim_idle_frame = (self._anim_idle_frame + 1) % FRAMES_IDLE
+            self._anim_idle_frame = (self._anim_idle_frame + 1) % len(self._frames_idle_dir)
 
     def _avancar_run(self):
         self._anim_run_tick += 1
         if self._anim_run_tick >= ANIM_RUN_TICKS:
             self._anim_run_tick = 0
-            self._anim_run_frame = (self._anim_run_frame + 1) % FRAMES_RUN
+            self._anim_run_frame = (self._anim_run_frame + 1) % len(self._frames_run_dir)
 
     def _avancar_trava_ultimo(self, attr_frame, attr_tick, total_frames, ticks_por_frame):
         frame = getattr(self, attr_frame)
@@ -307,9 +333,11 @@ class Jogador:
         self._anim_attack_tick = 0
 
     def iniciar_toque(self):
-        """Chamado num toque normal: exibe brevemente o sprite de recepcao."""
+        """Chamado num toque normal: exibe a animacao de recepcao."""
         if not self.atacando:
-            self.timer_toque = 14
+            self.timer_toque = 18
+            self._anim_receive_frame = 0
+            self._anim_receive_tick  = 0
 
     def _perto_da_rede(self, largura_tela):
         """Retorna True se o jogador esta perto o suficiente da rede para bloquear."""
@@ -321,6 +349,12 @@ class Jogador:
 
     def _ativar_toque(self, tipo, frames=12):
         """Ativa a janela de toque voluntario por 'frames' quadros."""
+        if tipo in ("toque_ar", "toque_alto", "toque_rapido") and self.tipo_toque_ativo != tipo:
+            self._anim_set_frame = 0
+            self._anim_set_tick  = 0
+        elif tipo == "recepcao" and self.tipo_toque_ativo != "recepcao":
+            self._anim_receive_frame = 0
+            self._anim_receive_tick  = 0
         self.pode_tocar       = True
         self.tipo_toque_ativo = tipo
         self.timer_pode_tocar = frames
@@ -347,38 +381,42 @@ class Jogador:
             frames = self._frames_pattack_dir if d else self._frames_pattack_esq
             return frames[min(self._anim_pattack_frame, FRAMES_PATTACK - 1)]
 
-        # Peixinho / deslize (5 frames)
+        # Peixinho / deslize (9 frames)
         if self.deslizando or self.tempo_recuperacao > 0:
-            idx = self._avancar_trava_ultimo("_anim_dive_frame", "_anim_dive_tick", FRAMES_DIVE, 3)
+            idx = self._avancar_trava_ultimo("_anim_dive_frame", "_anim_dive_tick", FRAMES_DIVE, 2)
             frames = self._frames_dive_dir if self.direcao_peixinho == "direita" else self._frames_dive_esq
             return frames[idx]
 
-        # Bloqueio no ar (6 frames)
+        # Bloqueio no ar (11 frames)
         if self.bloqueando:
-            idx = self._avancar_trava_ultimo("_anim_block_frame", "_anim_block_tick", FRAMES_BLOCK, 3)
+            idx = self._avancar_trava_ultimo("_anim_block_frame", "_anim_block_tick", FRAMES_BLOCK, 2)
             frames = self._frames_block_dir if d else self._frames_block_esq
             return frames[idx]
 
-        # Cortada real (7 frames)
+        # Cortada real (15 frames)
         if self.atacando or self.timer_corte > 0:
-            idx = self._avancar_trava_ultimo("_anim_attack_frame", "_anim_attack_tick", FRAMES_ATTACK, 2)
+            idx = self._avancar_trava_ultimo("_anim_attack_frame", "_anim_attack_tick", FRAMES_ATTACK, 1)
             frames = self._frames_attack_dir if d else self._frames_attack_esq
             return frames[idx]
 
-        # Toque no ar (levantamento no ar)
-        if self.tipo_toque_ativo in ("toque_ar", "toque_alto", "toque_rapido") and not self.no_chao:
-            idx = self._avancar_trava_ultimo("_anim_block_frame", "_anim_block_tick", FRAMES_BLOCK, 3)
-            frames = self._frames_block_dir if d else self._frames_block_esq
+        # Levantamento (13 frames dedicados de set)
+        if self.tipo_toque_ativo in ("toque_ar", "toque_alto", "toque_rapido"):
+            idx = self._avancar_trava_ultimo("_anim_set_frame", "_anim_set_tick", FRAMES_SET, 2)
+            frames = self._frames_set_dir if d else self._frames_set_esq
             return frames[idx]
 
-        # Recepcao no chao ou toque com timer visivel
+        # Recepcao no chao ou toque com timer visivel (9 frames)
         if self.timer_toque > 0:
             self.timer_toque -= 1
-            return self._sprite_recepcao_dir if d else self._sprite_recepcao_esq
+            idx = self._avancar_trava_ultimo("_anim_receive_frame", "_anim_receive_tick", FRAMES_RECEPCAO, 2)
+            frames = self._frames_recepcao_dir if d else self._frames_recepcao_esq
+            return frames[idx]
 
-        # Pulo normal (sem atacar)
+        # Pulo normal (7 frames, trava no ultimo quadro enquanto estiver no ar)
         if not self.no_chao:
-            return self._sprite_jump_dir if d else self._sprite_jump_esq
+            idx = self._avancar_trava_ultimo("_anim_jump_frame", "_anim_jump_tick", FRAMES_JUMP, 3)
+            frames = self._frames_jump_dir if d else self._frames_jump_esq
+            return frames[idx]
 
         # Correndo
         if abs(self.vel_x) > 1:
@@ -407,7 +445,7 @@ class Jogador:
             self.mergulho_restante -= passo
             if self.mergulho_restante <= 0:
                 self.deslizando = False
-                self.tempo_recuperacao = 45
+                self.tempo_recuperacao = max(12, int(round(45 * self.recuperacao_mult)))
             if self.lado == "esquerda":
                 self.x = max(0, min(self.x, meio - self.largura - 5))
             else:
@@ -474,7 +512,7 @@ class Jogador:
             # Tecla peixinho dedicada (mobile: botao separado)
             # Sempre faz peixinho independente de direcao
             if peixinho_apertado_este_frame:
-                ALCANCE_MERGULHO = 150
+                ALCANCE_MERGULHO = self.alcance_mergulho
                 segura_esquerda = teclas_pressionadas[self.teclas["esquerda"]]
                 segura_direita  = teclas_pressionadas[self.teclas["direita"]]
                 if segura_esquerda and not segura_direita:
@@ -517,7 +555,7 @@ class Jogador:
 
                 if (segura_esquerda or segura_direita) and not _tem_peixinho_dedicado:
                     # --- PEIXINHO ---
-                    ALCANCE_MERGULHO = 150
+                    ALCANCE_MERGULHO = self.alcance_mergulho
                     if segura_esquerda and not segura_direita:
                         self.mergulho_direcao  = -1
                         self.mergulho_restante = ALCANCE_MERGULHO
@@ -568,6 +606,23 @@ class Jogador:
                     if not self.pode_tocar:
                         self._ativar_toque("recepcao", frames=15)
 
+            # Space/RShift (apertar ou segurar) no chao para Levantador -> levantamento direcionado
+            if bloquear_pressionado_agora and self.papel == "levantador" and not self.preparando_pulo:
+                if bloquear_apertado_este_frame:
+                    self._anim_block_frame = 0
+                    self._anim_block_tick  = 0
+                if self.alvo_levantamento is not None and self.jogada_planejada in ("central", "ponteiro"):
+                    escolha = self.jogada_planejada
+                else:
+                    para_rede = (
+                        (self.lado == "esquerda" and teclas_pressionadas[self.teclas["direita"]]) or
+                        (self.lado == "direita"  and teclas_pressionadas[self.teclas["esquerda"]])
+                    )
+                    escolha = "central" if para_rede else "ponteiro"
+                self.ultimo_tipo_levantamento = escolha
+                tipo_set = "toque_rapido" if escolha == "central" else "toque_alto"
+                self._ativar_toque(tipo_set, frames=40)
+
             # W/Cima -> 1o aperto: passada/preparacao (Pattack); 2o aperto: pulo; perto da rede: bloqueio
             if pular_apertado_este_frame:
                 if perto_rede and not self.preparando_pulo:
@@ -612,7 +667,7 @@ class Jogador:
                     self._prep_pulo_timer    = 0
 
             if self.preparando_pulo:
-                self._avancar_trava_ultimo("_anim_pattack_frame", "_anim_pattack_tick", FRAMES_PATTACK, 5)
+                self._avancar_trava_ultimo("_anim_pattack_frame", "_anim_pattack_tick", FRAMES_PATTACK, 3)
                 passo_carga = 0.045 if abs(self.vel_x) > 1 else 0.032
                 self.carga_passada = min(1.0, self.carga_passada + passo_carga)
                 self._prep_pulo_timer = getattr(self, "_prep_pulo_timer", 0) + 1
@@ -631,20 +686,30 @@ class Jogador:
                 self._anim_attack_tick  = 0
                 self._ativar_toque("ataque", frames=40)
 
-            # Space/RShift no ar -> toque no ar (levantamento)
-            if bloquear_apertado_este_frame and not self.atacando and not self.bloqueando:
-                self._anim_block_frame = 0
-                self._anim_block_tick  = 0
+            # Space/RShift no ar -> toque no ar (levantamento); Levantador pode segurar tambem
+            if (bloquear_apertado_este_frame or (bloquear_pressionado_agora and self.papel == "levantador")) and not self.atacando and not self.bloqueando:
+                if bloquear_apertado_este_frame:
+                    self._anim_block_frame = 0
+                    self._anim_block_tick  = 0
                 if self.papel is not None:
-                    para_rede = (
-                        (self.lado == "esquerda" and teclas_pressionadas[self.teclas["direita"]]) or
-                        (self.lado == "direita"  and teclas_pressionadas[self.teclas["esquerda"]])
-                    )
-                    tipo_set = "toque_rapido" if para_rede else "toque_alto"
-                    self.ultimo_tipo_levantamento = "central" if para_rede else "ponteiro"
+                    if self.alvo_levantamento is not None and self.jogada_planejada in ("central", "ponteiro"):
+                        escolha = self.jogada_planejada
+                    else:
+                        para_rede = (
+                            (self.lado == "esquerda" and teclas_pressionadas[self.teclas["direita"]]) or
+                            (self.lado == "direita"  and teclas_pressionadas[self.teclas["esquerda"]])
+                        )
+                        escolha = "central" if para_rede else "ponteiro"
+                    tipo_set = "toque_rapido" if escolha == "central" else "toque_alto"
+                    self.ultimo_tipo_levantamento = escolha
                     self._ativar_toque(tipo_set, frames=40)
                 else:
                     self._ativar_toque("toque_ar", frames=40)
+
+            # S/Baixo no ar -> largadinha (feint curto por cima do bloqueio)
+            if recepcao_apertada_este_frame and not self.atacando and not self.bloqueando:
+                self.timer_toque = 12
+                self._ativar_toque("largadinha", frames=40)
 
         self._pular_pressionado_antes    = pular_pressionado_agora
         self._peixinho_pressionado_antes = recepcao_pressionada_agora
@@ -673,6 +738,8 @@ class Jogador:
                 self._anim_attack_frame = 0
                 self._anim_block_frame  = 0
                 self._anim_dive_frame   = 0
+                self._anim_jump_frame   = 0
+                self._anim_jump_tick    = 0
 
         if self.lado == "esquerda":
             self.x = max(0, min(self.x, meio - self.largura - 5))

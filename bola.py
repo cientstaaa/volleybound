@@ -1,4 +1,5 @@
 import random
+import math
 import os
 import pygame
 from constantes import LARGURA
@@ -72,6 +73,10 @@ class Bola:
         self.ultimo_ataque_kmh = 0
         self.ultimo_ataque_altura_m = 0.0
         self.ultimo_ataque_pico = False
+        self.vindo_de_ataque = False
+        self.ultimo_toque_foi_wipe = False
+        self.flutuando = False
+        self._float_fase = 0.0
         self._limite_extra = 1.0
         self._imunidade_toque = {}
 
@@ -93,9 +98,15 @@ class Bola:
             self.frame_index = (self.frame_index + 1) % len(self.frames)
 
     def atualizar(self, largura, altura_chao):
-        self.vel_y += self.gravidade
-        self.x += self.vel_x
-        self.y += self.vel_y
+        if self.flutuando:
+            self._float_fase += 0.35
+            self.vel_y += self.gravidade + math.sin(self._float_fase) * 0.42
+            self.x += self.vel_x + math.cos(self._float_fase * 0.7) * 0.35
+            self.y += self.vel_y
+        else:
+            self.vel_y += self.gravidade
+            self.x += self.vel_x
+            self.y += self.vel_y
 
         self.vel_x *= 0.995
         self.limitar_velocidade()
@@ -109,6 +120,8 @@ class Bola:
         if self.y + self.raio >= altura_chao:
             self.y = altura_chao - self.raio
             self.vel_y = -self.vel_y * self.amortecimento
+            self.flutuando = False
+            self.vindo_de_ataque = False
             if Bola.sons_habilitados and self.sons["quique_chao"]: self.sons["quique_chao"].play()
 
         if self.x - self.raio <= 0:
@@ -154,6 +167,8 @@ class Bola:
             self.ultimo_ataque_kmh = 0
             self.ultimo_ataque_altura_m = 0.0
             self.ultimo_ataque_pico = False
+            self.ultimo_toque_foi_wipe = False
+            self.flutuando = False
             self._limite_extra = 1.0
             # --- Toque voluntario: sem botao pressionado, bola passa pelo jogador ---
             # IMPORTANTE: nao atualiza contatos aqui — assim quando pode_tocar virar
@@ -192,11 +207,45 @@ class Bola:
                 offset = max(-1, min(1, offset))
 
                 # ============================================================
-                # BLOQUEIO: devolve rapido e baixo para o outro lado
+                # BLOQUEIO: devolve rapido ou sofre exploracao (wipe/block-out)
                 # ============================================================
                 if tipo == "bloqueio" or jogador.bloqueando:
-                    vel_x = direcao_time * 14 + offset * 2
-                    vel_y = 3  # levemente para baixo, quica rapido no chao adversario
+                    veio_forte = self.vindo_de_ataque
+                    self.vindo_de_ataque = False
+                    if veio_forte and (abs(offset) > 0.42 or self.y < hy + 15):
+                        # Explorou o bloqueio (wipe): desvia alto para fora do lado bloqueador
+                        self.ultimo_toque_foi_wipe = True
+                        vel_x = -direcao_time * random.uniform(11.5, 15.5)
+                        vel_y = random.uniform(-11.5, -8.5)
+                    else:
+                        vel_x = direcao_time * 14 + offset * 2
+                        vel_y = 3  # levemente para baixo, quica rapido no chao adversario
+
+                # ============================================================
+                # LARGADINHA (perto da rede) ou SAQUE FLUTUANTE (no ar do fundo)
+                # ============================================================
+                elif tipo == "largadinha":
+                    self.vindo_de_ataque = False
+                    if jogador.lado == "esquerda":
+                        dist_rede = max(0, rede_x - (jogador.x + jogador.largura))
+                    else:
+                        dist_rede = max(0, jogador.x - (rede_x + REDE_LARGURA_REF))
+                    if dist_rede > 300:
+                        # Saque Flutuante no ar
+                        self.flutuando = True
+                        self._float_fase = 0.0
+                        vel_x = direcao_time * min(21.5, 17.5 + dist_rede * 0.006) / self.escala_vel
+                        vel_y = -(9.0 + min(4.5, (dist_rede - 300) * 0.011)) / self.escala_vel
+                    else:
+                        if jogador.lado == "esquerda":
+                            alvo_x = rede_x + REDE_LARGURA_REF + 115
+                        else:
+                            alvo_x = rede_x - 115
+                        vel_y_eff = -8.5
+                        vel_y = vel_y_eff / self.escala_vel
+                        t_voo = 28.0
+                        vel_x = (alvo_x - self.x) / (t_voo * self.escala_vel)
+                        vel_x = max(-9.0, min(9.0, vel_x))
 
                 # ============================================================
                 # ATAQUE / CORTADA: angulo dinamico por avanco + altura no corpo
@@ -205,6 +254,7 @@ class Bola:
                 #   - Mais atras e mais alto -> angulo mais aberto / longo
                 # ============================================================
                 elif tipo == "ataque" or jogador.atacando:
+                    self.vindo_de_ataque = True
                     if jogador.lado == "esquerda":
                         dist_rede = max(0, rede_x - (jogador.x + jogador.largura))
                     else:
@@ -227,10 +277,13 @@ class Bola:
 
                     vel_x_base = vx_longo + (vx_curto - vx_longo) * fator_fechado
                     bonus_passada = getattr(jogador, "bonus_passada", 0.0)
-                    vel_x_base *= (1.0 + 0.16 * bonus_passada)
+                    ataque_mult = getattr(jogador, "ataque_mult", 1.0)
+                    vel_x_base *= (1.0 + 0.16 * bonus_passada) * ataque_mult
                     vel_y = vy_longo + (vy_curto - vy_longo) * fator_fechado
                     if vel_y > 0 and bonus_passada > 0:
                         vel_y *= (1.0 + 0.10 * bonus_passada)
+                    if vel_y > 0 and ataque_mult != 1.0:
+                        vel_y *= ataque_mult
 
                     # Sweet spot no pico do pulo (estilo The Spike)
                     if not jogador.no_chao and abs(jogador.vel_y) <= 2.8:
@@ -243,9 +296,9 @@ class Bola:
                         vel_x_base *= 0.90
 
                     vel_x = direcao_time * vel_x_base + jogador.vel_x * 0.2
-                    if bonus_passada > 0:
-                        self._limite_extra = max(self._limite_extra, 1.0 + 0.16 * bonus_passada)
-                    if fator_fechado >= 0.65 and dist_rede <= 230 and vel_y > 1.0:
+                    if bonus_passada > 0 or ataque_mult > 1.0:
+                        self._limite_extra = max(self._limite_extra, (1.0 + 0.16 * bonus_passada) * max(1.0, ataque_mult))
+                    if ataque_mult >= 0.90 and fator_fechado >= 0.65 and dist_rede <= 230 and vel_y > 1.0:
                         self.ultimo_ataque_critico = True
                         self._limite_extra = max(self._limite_extra, 1.35)
                         vel_x *= 1.35
@@ -258,9 +311,33 @@ class Bola:
                     self.ultimo_ataque_altura_m = round(1.50 + altura_px * 0.008, 2)
 
                 # ============================================================
+                # LEVANTAMENTO COM MIRA DO MOUSE (pico exato no ponto clicado)
+                # ============================================================
+                elif tipo in ("toque_alto", "toque_rapido", "toque_ar") and getattr(jogador, "alvo_levantamento", None) is not None:
+                    self.vindo_de_ataque = False
+                    alvo_x, alvo_y = jogador.alvo_levantamento
+                    g = max(0.01, self.gravidade)
+                    dy = max(24.0, self.y - alvo_y)
+                    vel_y_real = max(-22.0, min(-5.0, -math.sqrt(2.0 * g * dy)))
+                    t_pico_real = max(8.0, abs(vel_y_real) / g)
+                    fator_arrasto = max(1.0, (1.0 - (0.995 ** t_pico_real)) / 0.005)
+                    vel_x_real = (alvo_x - self.x) / fator_arrasto
+                    vel_y = vel_y_real / self.escala_vel
+                    vel_x = max(-11.0, min(11.0, vel_x_real / self.escala_vel))
+                    t_ar = t_pico_real * 2.0
+                    fator_ar_total = max(1.0, (1.0 - (0.995 ** t_ar)) / 0.005)
+                    if jogador.lado == "esquerda":
+                        vel_x_max_seguro = ((rede_x - 45 - self.x) / fator_ar_total) / self.escala_vel
+                        vel_x = min(vel_x, max(-11.0, vel_x_max_seguro))
+                    else:
+                        vel_x_min_seguro = ((rede_x + REDE_LARGURA_REF + 45 - self.x) / fator_ar_total) / self.escala_vel
+                        vel_x = max(vel_x, min(11.0, vel_x_min_seguro))
+
+                # ============================================================
                 # LEVANTAMENTO ALTO (para o Ponteiro): perto da linha dos 3 (~220px da rede)
                 # ============================================================
                 elif tipo == "toque_alto":
+                    self.vindo_de_ataque = False
                     vel_y_eff = -15.5
                     vel_y = vel_y_eff / self.escala_vel
                     t_alvo = 44.0  # tempo ate ficar na altura ideal de cortada
@@ -283,6 +360,7 @@ class Bola:
                 # Chega na altura do pulo do Central perto da rede em ~13 frames
                 # ============================================================
                 elif tipo == "toque_rapido":
+                    self.vindo_de_ataque = False
                     t_rapido = 13.0
                     g_eff = self.gravidade * self.escala_vel
                     altura_pulo = (jogador.forca_pulo ** 2) / (2.0 * max(0.01, jogador.gravidade))
@@ -328,6 +406,7 @@ class Bola:
                 # medio-alta, vai a zona do levantador (propria quadra)
                 # ============================================================
                 elif tipo == "recepcao" or jogador.mergulhando:
+                    self.vindo_de_ataque = False
                     # Aponta para a zona do levantador (200px da rede)
                     if jogador.lado == "esquerda":
                         alvo_x = rede_x - 200
@@ -364,7 +443,8 @@ class Bola:
 
                 # CPUs erram de vez em quando (exceto levantamentos do levantador)
                 eh_levantamento = tipo in ("toque_alto", "toque_rapido", "toque_ar")
-                if jogador.teclas is None and not eh_levantamento and random.random() < CHANCE_ERRO_CPU:
+                erro_mult = getattr(jogador, "erro_cpu_mult", 1.0)
+                if jogador.teclas is None and not eh_levantamento and random.random() < (CHANCE_ERRO_CPU * erro_mult):
                     if random.random() < 0.5:
                         vel_x *= random.uniform(0.3, 0.6)
                     else:
@@ -395,6 +475,7 @@ class Bola:
         distancia = (dist_x ** 2 + dist_y ** 2) ** 0.5
 
         if distancia < self.raio:
+            self.flutuando = False
             if distancia == 0:
                 distancia = 0.1
             nx = dist_x / distancia

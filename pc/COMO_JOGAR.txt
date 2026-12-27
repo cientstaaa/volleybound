@@ -1,5 +1,5 @@
 ╔══════════════════════════════════════════════════════════════╗
-║                    VOLLEYBOUND - COMO JOGAR                 ║
+║                    VOLLEYBOUND - COMO JOGAR                  ║
 ╚══════════════════════════════════════════════════════════════╝
 
 ══════════════════════════════════════════════════════════════
@@ -9,29 +9,32 @@
   JOGADOR 1 (WASD)                JOGADOR 2 (SETAS)
   ─────────────────               ──────────────────
   A / D    = Mover                ← / →     = Mover
-  W        = Pular                ↑         = Pular
+  W        = Passada/Pular/Atacar ↑         = Passada/Pular/Atacar
   S        = Recepção             ↓         = Recepção
   Q        = Peixinho (mergulho)  Ctrl Dir  = Peixinho (mergulho)
-  Espaço   = Bloqueio/Ataque      Shift Dir = Bloqueio/Ataque
+  Espaço   = Saque Viagem / Set   Shift Dir = Saque Viagem / Set
 
   MENUS
   ─────
-  Espaço / Enter  = Confirmar / Avançar
-  Setas ← →       = Navegar opções
-  ESC              = Voltar / Pausar
+  Mouse                 = Navegar e clicar em qualquer opção
+  Setas / WASD          = Navegar opções
+  Espaço / Enter        = Confirmar / Avançar
+  ESC / P               = Voltar / Pausar
 
 ══════════════════════════════════════════════════════════════
                        COMO FUNCIONA
 ══════════════════════════════════════════════════════════════
 
-  O jogo segue as regras básicas do vôlei:
+  O jogo segue as regras do vôlei 3v3:
 
+  • Cada time tem 3 jogadores: Ponteiro, Central e Levantador
   • Cada time tem até 3 toques para devolver a bola
-  • A bola não pode cair no seu lado da quadra
-  • O saque é feito pelo time que marcou o último ponto
-  • O primeiro time a chegar a 25 pontos (com 2 de diferença)
+  • O mesmo jogador não pode tocar a bola duas vezes seguidas
+    (exceto após bloqueio na rede)
+  • A bola não pode cair no seu lado da quadra nem fora das linhas
+  • O primeiro time a chegar a 15 pontos (com 2 de diferença)
     vence o set
-  • Melhor de 3 sets vence a partida
+  • Melhor de 3 sets vence a partida (troca de lados entre sets)
 
 ══════════════════════════════════════════════════════════════
                           AÇÕES
@@ -39,72 +42,59 @@
 
   SAQUE
   ─────
-  • Segure o botão de Pular para carregar a força
-  • Use ← → para mirar a direção
-  • Solte para sacar
-  • Segure por mais tempo para fazer um Saque de Viagem
-    (a bola sobe e o jogador pula para cortar!)
+  • Use A/D (ou ←/→) para se posicionar atrás da linha de fundo
+  • Saque Normal (W / ↑): toque rápido ou segure para mais força
+  • Saque Viagem (Espaço / Shift Dir):
+    - Toque rápido: lançamento padrão com pulo automático
+    - Segure: carrega a altura do lançamento; depois ande e
+      pressione Pular na hora certa para cortar!
 
-  RECEPÇÃO (no chão)
-  ──────────────────
+  RECEPÇÃO E ASSISTÊNCIA (no chão)
+  ────────────────────────────────
   • Pressione S (J1) ou ↓ (J2) para receber a bola
-  • A bola sobe no seu lado da quadra para o levantamento
+  • Com a Assistência ligada nas Configurações, segurar o botão
+    faz o jogador correr automaticamente até onde a bola vai cair
+  • Receber bolas fortes em pé consome Stamina do time; se zerar,
+    a defesa quebra!
 
   PEIXINHO / MERGULHO (no chão)
   ─────────────────────────────
   • Pressione Q (J1) ou Ctrl Direito (J2)
-  • O jogador mergulha na direção em que está andando
-  • Útil para salvar bolas longe do alcance normal
+  • Salva bolas difíceis e NÃO gasta Stamina
 
-  ATAQUE / CORTADA (no ar)
-  ────────────────────────
-  • Pule com W (J1) ou ↑ (J2) perto da rede
-  • Pressione Espaço (J1) ou Shift Dir (J2) no ar
-  • A bola é cortada com força para o lado adversário
+  PASSADA, PULO E ATAQUE (no ar)
+  ──────────────────────────────
+  • Com Preparo para Ataque ligado (padrão):
+    1º aperto em W/↑: inicia a passada (carrega altura e potência)
+    2º aperto em W/↑: salta (correndo ganha impulso pra frente!)
+    3º aperto em W/↑ no ar: executa a cortada
+  • Bater no pico do pulo aumenta a velocidade (km/h)
+  • Cortadas fechadas perto da rede ativam ACERTO CRÍTICO!
 
-  BLOQUEIO (no ar, perto da rede)
-  ───────────────────────────────
-  • Pule perto da rede quando o adversário for atacar
-  • O bloqueio acontece automaticamente ao tocar a bola
-    no ar perto da rede
-
-  LEVANTAMENTO / SET (no ar)
-  ──────────────────────────
-  • No ar, pressione S (J1) ou ↓ (J2) para fazer um set
-  • A bola é levantada para o atacante do seu time finalizar
+  BLOQUEIO E LEVANTAMENTO / SET (no ar)
+  ─────────────────────────────────────
+  • Perto da rede, pular já arma o bloqueio automaticamente
+  • No ar, pressione Espaço (J1) ou Shift Dir (J2) para levantar
 
 ══════════════════════════════════════════════════════════════
                       MODOS DE JOGO
 ══════════════════════════════════════════════════════════════
 
-  PARTIDA RÁPIDA
-  ──────────────
-  • Jogue uma partida única contra a CPU ou com um amigo
-  • Configure os jogadores e times antes de começar
+  PARTIDA RÁPIDA (3v3)
+  ────────────────────
+  • Escolha entre Ponteiro ou Central para jogar (Player 1/2/CPU)
+  • Personalize as cores dos times e escolha entre 8 cenários
 
   TORNEIO
   ───────
-  • Enfrente uma sequência de adversários cada vez mais fortes
-  • Vença todas as rodadas para ser o campeão!
+  • Chave eliminatória com 8 equipes: Quartas, Semifinal e Final
+  • Você pode usar o botão Resetar Chave (até 2x) antes de jogar
 
-══════════════════════════════════════════════════════════════
-                   CONFIGURAÇÃO DE TIMES
-══════════════════════════════════════════════════════════════
+  TREINO
+  ──────
+  • Pratique Saque, Ataque (com marcador de queda) e Defesa
 
-  • Escolha quem controla cada posição: Player 1, Player 2 ou CPU
-  • Personalize as cores dos times
-  • Escolha a quadra onde quer jogar
-
-══════════════════════════════════════════════════════════════
-                          DICAS
-══════════════════════════════════════════════════════════════
-
-  • Use o peixinho (Q / Ctrl Dir) para alcançar bolas difíceis
-  • No saque, carregue bastante para saques mais potentes
-  • O saque de viagem (segurar por muito tempo) é muito forte!
-  • Posicione-se bem para recepcionar e contra-atacar
-  • No torneio, os adversários ficam mais difíceis a cada rodada
-
-══════════════════════════════════════════════════════════════
-                     Divirta-se! 🏐
-══════════════════════════════════════════════════════════════
+  CONFIGURAÇÕES (ícone de engrenagem no Menu ou Pause)
+  ───────────────────────────────────────────────────
+  • Ligue ou desligue: Sons, Preparo para Ataque e Assistência
+    na Recepção (salvo automaticamente em config.json)
