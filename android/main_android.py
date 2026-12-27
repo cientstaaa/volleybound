@@ -235,16 +235,23 @@ class TouchControls:
         self.buttons = [self.btn_left, self.btn_center, self.btn_right]
         self._finger_btn = {}
         self._modo = None
+        self._drag_set_fid = None
+        self._drag_set_origin = (0.0, 0.0)
+        self.set_action_req = None  # "alta", "rapida", ("drag", dx, dy)
+        self.set_segurando = False
     def reset_keys(self):
         self._finger_btn.clear()
+        self._drag_set_fid = None
+        self.set_action_req = None
+        self.set_segurando = False
         for b in self.buttons:
             b.pressed = False
         self.joystick.finger_id = None
         self.joystick.thumb_x = float(self.joystick.cx)
         for k in self.teclas.values():
             self.fake_keys.set(k, False)
-    def set_state(self, estado_jogo, no_chao=True):
-        modo = (estado_jogo, no_chao if estado_jogo in ("jogando", "treino_espera") else True)
+    def set_state(self, estado_jogo, no_chao=True, modo_lev=None):
+        modo = (estado_jogo, no_chao if estado_jogo in ("jogando", "treino_espera") else True, modo_lev)
         if modo == self._modo:
             return
         self._modo = modo
@@ -260,6 +267,18 @@ class TouchControls:
             self.btn_left.visible = False
             self.btn_right.visible = False
             self.btn_center.label = "PULAR"; self.btn_center.key = Kp; self.btn_center.color = (230, 60, 60); self.btn_center.visible = True
+        elif estado_jogo == "saque_ar":
+            self.btn_left.visible = False
+            self.btn_center.label = "VIAGEM";    self.btn_center.key = Kp; self.btn_center.color = (230, 60, 60);  self.btn_center.visible = True
+            self.btn_right.label  = "FLUTUANTE"; self.btn_right.key  = Kr; self.btn_right.color  = (60, 180, 255); self.btn_right.visible  = True
+        elif modo_lev == "basico":
+            self.btn_left.label   = "ALTA";   self.btn_left.key   = Ks; self.btn_left.color   = (75, 195, 255); self.btn_left.visible   = True
+            self.btn_center.label = "RAPIDA"; self.btn_center.key = Ks; self.btn_center.color = (255, 185, 50); self.btn_center.visible = True
+            self.btn_right.label  = "PULAR";  self.btn_right.key  = Kp; self.btn_right.color  = (230, 80, 60);  self.btn_right.visible  = True
+        elif modo_lev == "avancado":
+            self.btn_left.label   = "PEIXINHO"; self.btn_left.key   = Kpx; self.btn_left.color   = (0, 190, 230);  self.btn_left.visible   = True
+            self.btn_center.label = "PULAR";    self.btn_center.key = Kp;  self.btn_center.color = (255, 160, 0);  self.btn_center.visible = True
+            self.btn_right.label  = "SET";      self.btn_right.key  = Ks;  self.btn_right.color  = (80, 120, 255); self.btn_right.visible  = True
         elif no_chao:
             self.btn_left.label = "PEIXINHO"; self.btn_left.key = Kpx; self.btn_left.color = (0, 190, 230); self.btn_left.visible = True
             self.btn_center.label = "PULAR";  self.btn_center.key = Kp; self.btn_center.color = (255, 160, 0); self.btn_center.visible = True
@@ -276,15 +295,34 @@ class TouchControls:
                 btn.pressed = True
                 self._finger_btn[fid] = btn
                 self.fake_keys.set(btn.key, True)
+                if btn.label == "ALTA":
+                    self.set_action_req = "alta"
+                    self.set_segurando = True
+                elif btn.label == "RAPIDA":
+                    self.set_action_req = "rapida"
+                    self.set_segurando = True
+                elif btn.label == "SET":
+                    self._drag_set_fid = fid
+                    self._drag_set_origin = (float(px), float(py))
+                    self.set_action_req = ("drag", 0.0, 0.0)
+                    self.set_segurando = True
                 return True
         return False
     def handle_fingermotion(self, px, py, fid):
         self.joystick.handle_fingermotion(px, py, fid)
+        if fid == self._drag_set_fid:
+            dx = float(px) - self._drag_set_origin[0]
+            dy = float(py) - self._drag_set_origin[1]
+            self.set_action_req = ("drag", dx, dy)
     def handle_fingerup(self, fid):
         self.joystick.handle_fingerup(fid)
+        if fid == self._drag_set_fid:
+            self._drag_set_fid = None
         btn = self._finger_btn.pop(fid, None)
         if btn:
             btn.pressed = False
+            if btn.label in ("ALTA", "RAPIDA", "SET"):
+                self.set_segurando = False
             if not any(b.key == btn.key for b in self._finger_btn.values()):
                 self.fake_keys.set(btn.key, False)
     def update(self):
@@ -309,8 +347,12 @@ config_preparo_ataque = True
 config_assist_recepcao = True
 OPCOES_PONTOS_SET = [5, 10, 15, 25]
 OPCOES_SETS_VENCER = [1, 2, 3]
+OPCOES_FPS = [60, 30]
+OPCOES_LEV_MOBILE = ["basico", "avancado"]
 PONTOS_POR_SET = 15
 SETS_PARA_VENCER = 2
+CONFIG_FPS = 60
+config_lev_mobile = "basico"
 config_opcao = 0
 estado_retorno_config = "menu_principal"
 _CONFIG_DIR = os.environ.get("ANDROID_PRIVATE", _ASSET_BASE) if ANDROID else _ASSET_BASE
@@ -339,7 +381,7 @@ ultimo_premio_torneio = 0
 
 def carregar_config():
     global config_sons, config_preparo_ataque, config_assist_recepcao
-    global PONTOS_POR_SET, SETS_PARA_VENCER, acessorios_jogador, acessorios_preview, acessorios_comprados, moedas_jogador
+    global PONTOS_POR_SET, SETS_PARA_VENCER, CONFIG_FPS, config_lev_mobile, acessorios_jogador, acessorios_preview, acessorios_comprados, moedas_jogador
     try:
         if os.path.exists(_CONFIG_PATH):
             with open(_CONFIG_PATH, "r", encoding="utf-8") as f:
@@ -351,6 +393,10 @@ def carregar_config():
                 PONTOS_POR_SET = dados["pontos_set"]
             if dados.get("sets_vencer") in OPCOES_SETS_VENCER:
                 SETS_PARA_VENCER = dados["sets_vencer"]
+            if dados.get("fps") in OPCOES_FPS:
+                CONFIG_FPS = dados["fps"]
+            if dados.get("lev_mobile") in OPCOES_LEV_MOBILE:
+                config_lev_mobile = dados["lev_mobile"]
             moedas_jogador = max(0, int(dados.get("moedas", 0)))
             comp_salvo = dados.get("acessorios_comprados")
             if isinstance(comp_salvo, list):
@@ -377,6 +423,8 @@ def salvar_config():
                 "assist_recepcao": config_assist_recepcao,
                 "pontos_set": PONTOS_POR_SET,
                 "sets_vencer": SETS_PARA_VENCER,
+                "fps": CONFIG_FPS,
+                "lev_mobile": config_lev_mobile,
                 "moedas": moedas_jogador,
                 "acessorios_comprados": sorted(acessorios_comprados),
                 "acessorios_jogador": acessorios_jogador,
@@ -391,7 +439,7 @@ som_bipe_menu = _SomSeguro("assets/bipe_menu.wav")
 som_confirmar_menu = _SomSeguro("assets/confirmar_menu.wav")
 
 def alternar_config(idx, direcao=1):
-    global config_sons, config_preparo_ataque, config_assist_recepcao, PONTOS_POR_SET, SETS_PARA_VENCER
+    global config_sons, config_preparo_ataque, config_assist_recepcao, PONTOS_POR_SET, SETS_PARA_VENCER, CONFIG_FPS, config_lev_mobile
     if idx == 0:
         config_sons = not config_sons
         Bola.sons_habilitados = config_sons
@@ -405,6 +453,12 @@ def alternar_config(idx, direcao=1):
     elif idx == 4:
         i_s = OPCOES_SETS_VENCER.index(SETS_PARA_VENCER) if SETS_PARA_VENCER in OPCOES_SETS_VENCER else 1
         SETS_PARA_VENCER = OPCOES_SETS_VENCER[(i_s + direcao) % len(OPCOES_SETS_VENCER)]
+    elif idx == 5:
+        i_f = OPCOES_FPS.index(CONFIG_FPS) if CONFIG_FPS in OPCOES_FPS else 0
+        CONFIG_FPS = OPCOES_FPS[(i_f + direcao) % len(OPCOES_FPS)]
+    elif idx == 6:
+        i_l = OPCOES_LEV_MOBILE.index(config_lev_mobile) if config_lev_mobile in OPCOES_LEV_MOBILE else 0
+        config_lev_mobile = OPCOES_LEV_MOBILE[(i_l + direcao) % len(OPCOES_LEV_MOBILE)]
     salvar_config()
     som_bipe_menu.play()
 
@@ -743,12 +797,12 @@ def slot_card_rect(pos):
     return pygame.Rect(cx - 48, cy - 48, 96, 112)
 
 def slots_navegaveis():
-    """Indices de config_slots selecionaveis no Android (sem Levantador jogavel)."""
+    """Indices de config_slots em ordem visual esquerda -> direita na quadra."""
     if modo_evento == "praia_2x2":
-        return [0]  # 2v2 evento: apenas Ponteiro do jogador (Levantador fica CPU)
+        return [0, 1]  # 2v2 evento: apenas time do jogador (sem Central)
     if modo_torneio or modo_evento is not None:
-        return [0, 1]  # apenas Ponteiro e Central da esquerda
-    return [0, 1, 4, 3]  # Ponteiro e Central de ambos os lados
+        return _ORDEM_QUADRA_ESQ[:]
+    return _ORDEM_QUADRA_ESQ + _ORDEM_QUADRA_DIR
 
 _cache_previews = {}
 
@@ -1628,7 +1682,7 @@ def atualizar_e_desenhar_efeitos_campo(cam_x, cam_y):
     particulas_poeira[:] = restantes
 
 def config_card_rect(i):
-    return pygame.Rect(LARGURA // 2 - 270, 146 + i * 74, 540, 62)
+    return pygame.Rect(LARGURA // 2 - 270, 128 + i * 56, 540, 48)
 
 def desenhar_efeito_critico():
     global critico_texto_timer, critico_texto_y, popup_kmh_timer, popup_kmh_y
@@ -2060,7 +2114,7 @@ while rodando:
                             treino_opcao = i
                             som_bipe_menu.play()
             elif estado == "configuracoes":
-                for i in range(5):
+                for i in range(7):
                     if config_card_rect(i).collidepoint(mx, my):
                         if config_opcao != i:
                             config_opcao = i
@@ -2163,7 +2217,7 @@ while rodando:
                     som_bipe_menu.play()
                     estado = estado_retorno_config
                 else:
-                    for i in range(5):
+                    for i in range(7):
                         if config_card_rect(i).collidepoint(mx, my):
                             config_opcao = i
                             alternar_config(i, 1)
@@ -2358,10 +2412,10 @@ while rodando:
 
             elif estado == "configuracoes":
                 if evento.key in (pygame.K_UP, pygame.K_w):
-                    config_opcao = (config_opcao - 1) % 5
+                    config_opcao = (config_opcao - 1) % 7
                     som_bipe_menu.play()
                 elif evento.key in (pygame.K_DOWN, pygame.K_s):
-                    config_opcao = (config_opcao + 1) % 5
+                    config_opcao = (config_opcao + 1) % 7
                     som_bipe_menu.play()
                 elif evento.key in (pygame.K_LEFT, pygame.K_a):
                     alternar_config(config_opcao, -1)
@@ -2608,6 +2662,8 @@ while rodando:
             ("Assistencia na Recepcao", "Segurar Recepcao anda ate a bola no seu lado", "LIGADO" if config_assist_recepcao else "DESLIGADO", (40, 170, 80) if config_assist_recepcao else (175, 50, 50)),
             ("Pontos por Set", "Pontuacao necessaria para fechar o set", f"{PONTOS_POR_SET} PTS", (45, 115, 210)),
             ("Sets para Vencer", "Quantidade de sets da partida", "1 SET" if SETS_PARA_VENCER == 1 else f"MELHOR DE {SETS_PARA_VENCER * 2 - 1}", (45, 115, 210)),
+            ("Taxa de Quadros", "60 FPS fluido ou 30 FPS economico", f"{CONFIG_FPS} FPS", (40, 160, 120) if CONFIG_FPS == 30 else (45, 115, 210)),
+            ("Levantador (Celular)", "Basico: botoes fixos | Avancado: arrastar mira", config_lev_mobile.upper(), (180, 110, 40) if config_lev_mobile == "avancado" else (45, 115, 210)),
         ]
         for i, (titulo_c, desc_c, estado_txt, cor_pill) in enumerate(itens_cfg):
             selecionado = (i == config_opcao)
@@ -2824,6 +2880,16 @@ while rodando:
             t_lbl = fonte_hud_peq.render(lbl_s, True, (200, 225, 255) if tem_item else (110, 125, 150))
             tela.blit(t_lbl, (r_esq.x - t_lbl.get_width() - 8, cy_s - t_lbl.get_height() // 2))
 
+        desenhar_botao_menu(BTN_VOLTAR_RECT, "< Voltar", BTN_VOLTAR_RECT.collidepoint(mouse_pos))
+        desenhar_botao_menu(BTN_AVANCAR_RECT, "Continuar >", BTN_AVANCAR_RECT.collidepoint(mouse_pos),
+                            cor_base=(30, 110, 60, 205), cor_hover=(45, 165, 90, 230), cor_borda=(80, 230, 130))
+        if modo_torneio or modo_treino or modo_evento is not None:
+            texto_centralizado("Toque na cor/setas para personalizar",
+                               fonte_pequena, (100, 130, 170), ALTURA - 42)
+        else:
+            texto_centralizado("Toque no time para trocar a cor ou nas setas",
+                               fonte_pequena, (100, 130, 170), ALTURA - 42)
+
     # ============ ESTADO: LOJA DE ACESSORIOS ============
     elif estado == "loja":
         desenhar_quadra()
@@ -2886,17 +2952,6 @@ while rodando:
         desenhar_botao_menu(BTN_VOLTAR_RECT, "< Voltar", BTN_VOLTAR_RECT.collidepoint(mouse_pos))
         texto_centralizado("Ganhe moedas no Torneio para desbloquear novos acessorios",
                            fonte_pequena, (150, 180, 220), ALTURA - 38)
-
-        desenhar_botao_menu(BTN_VOLTAR_RECT, "< Voltar", BTN_VOLTAR_RECT.collidepoint(mouse_pos))
-        desenhar_botao_menu(BTN_AVANCAR_RECT, "Continuar >", BTN_AVANCAR_RECT.collidepoint(mouse_pos),
-                            cor_base=(30, 110, 60, 205), cor_hover=(45, 165, 90, 230), cor_borda=(80, 230, 130))
-        if modo_torneio or modo_treino:
-            texto_centralizado("Clique na cor/personagem ou use Esq/Dir",
-                               fonte_pequena, (100, 130, 170), ALTURA - 50)
-        else:
-            texto_centralizado("Clique no time para trocar a cor ou use Setas",
-                               fonte_pequena, (100, 130, 170), ALTURA - 50)
-        texto_centralizado("ESC: voltar   ESPACO: continuar", fonte_pequena, (100, 130, 170), ALTURA - 28)
 
     # ============ ESTADO: CONFIG QUADRA ============
     elif estado == "config_quadra":
@@ -3108,544 +3163,604 @@ while rodando:
             press = fonte_pequena.render("Pressione ESPACO para voltar ao titulo", True, (180, 210, 255))
             tela.blit(press, (LARGURA // 2 - press.get_width() // 2, ALTURA // 2 + 65))
 
-    # ============ ESTADO: ENTRADA DOS TIMES EM QUADRA ============
-    elif estado == "entrada":
-        desenhar_quadra()  # visao completa sem zoom para ver todos os jogadores
-        todos_chegaram = True
-        for ator in entrada_atores:
-            j = ator["jogador"]
-            tam = ator["tam"]
-            dx = ator["alvo_x"] - ator["x"]
-            if abs(dx) > ENTRADA_VELOCIDADE:
-                ator["x"] += ENTRADA_VELOCIDADE if dx > 0 else -ENTRADA_VELOCIDADE
-                todos_chegaram = False
-                j._avancar_run()
-                frames = j._frames_run_dir if ator["dir"] else j._frames_run_esq
-                sprite = frames[j._anim_run_frame]
-            else:
-                ator["x"] = ator["alvo_x"]
-                j._avancar_idle()
-                frames = j._frames_idle_dir if ator["dir"] else j._frames_idle_esq
-                sprite = frames[j._anim_idle_frame]
-
-            sprite_esc = pygame.transform.scale(sprite, (tam, tam))
-            tela.blit(sprite_esc, (int(ator["x"]), ator["y"]))
-
-            if j.teclas is not None:
-                cor_seta = (235, 60, 60) if j.rotulo.startswith("P2") else (60, 150, 255)
-                cx = int(ator["x"]) + tam // 2
-                cy = int(ator["y"]) - 10
-                pts = [(cx - 6, cy - 5), (cx, cy + 2), (cx + 6, cy - 5)]
-                pygame.draw.lines(tela, (10, 10, 10), False, [(px, py + 1) for px, py in pts], 5)
-                pygame.draw.lines(tela, cor_seta, False, pts, 3)
-
-        texto_com_fundo("Os times entram em quadra!", fonte_media, 24)
-        texto_com_fundo("Espaco/Clique para pular", fonte_pequena, ALTURA - 38)
-
-        if todos_chegaram:
-            entrada_timer_espera -= 1
-            if entrada_timer_espera <= 0:
-                iniciar_saque("esquerda")
-
-    # ============ ESTADO: SAQUE ============
-    elif estado == "saque":
-        if servidor.teclas is not None:
-            teclas_pressionadas = CombinedKeys(pygame.key.get_pressed(), touch_controls.get_fake_keys())
-            campo_min, campo_max = limites_campo_atual()
-
-            mov = 0
-            if teclas_pressionadas[servidor.teclas["esquerda"]]:
-                mov -= 1
-            if teclas_pressionadas[servidor.teclas["direita"]]:
-                mov += 1
-
-            servidor.vel_x = mov * servidor.velocidade
-            servidor.x += servidor.vel_x
-            if mov != 0:
-                servidor._virado_direita = (mov > 0)
-            else:
-                servidor._virado_direita = (servidor.lado == "esquerda")
-
-            # Mantém o sacador atrás da linha de fundo sem invadir a quadra
-            if servidor.lado == "esquerda":
-                servidor.x = max(0, min(servidor.x, campo_min - servidor.largura))
-            else:
-                servidor.x = max(campo_max, min(servidor.x, MUNDO_LARGURA - servidor.largura))
-
-            # Sincroniza a bola com a mão do sacador
-            bola.x, bola.y = posicao_mao_saque(servidor)
-            bola.vel_x = 0
-            bola.vel_y = 0
-
-            if teclas_pressionadas[servidor.teclas["bloquear"]] and carga_saque == 0:
-                tempo_segurando_viagem += 1
-                if tempo_segurando_viagem >= 8:
-                    carga_toss_viagem = min(1.0, carga_toss_viagem + 0.025)
-            elif tempo_segurando_viagem > 0:
-                if tempo_segurando_viagem < 8:
-                    iniciar_saque_viagem(pular_ja_solta=True, carga_toss=0.0, manual=False)
+    _substeps = 2 if (CONFIG_FPS == 30 and estado in ("entrada", "saque", "saque_normal_anim", "saque_viagem", "jogando", "treino_espera", "ponto_marcado")) else 1
+    for _sub in range(_substeps):
+        # ============ ESTADO: ENTRADA DOS TIMES EM QUADRA ============
+        if estado == "entrada":
+            desenhar_quadra()  # visao completa sem zoom para ver todos os jogadores
+            todos_chegaram = True
+            for ator in entrada_atores:
+                j = ator["jogador"]
+                tam = ator["tam"]
+                dx = ator["alvo_x"] - ator["x"]
+                if abs(dx) > ENTRADA_VELOCIDADE:
+                    ator["x"] += ENTRADA_VELOCIDADE if dx > 0 else -ENTRADA_VELOCIDADE
+                    todos_chegaram = False
+                    j._avancar_run()
+                    frames = j._frames_run_dir if ator["dir"] else j._frames_run_esq
+                    sprite = frames[j._anim_run_frame]
                 else:
-                    iniciar_saque_viagem(pular_ja_solta=True, carga_toss=carga_toss_viagem, manual=True)
-                tempo_segurando_viagem = 0
-                carga_toss_viagem = 0.0
-            elif teclas_pressionadas[servidor.teclas["pular"]]:
-                carga_saque = min(1.0, carga_saque + CARGA_SAQUE_PASSO)
-            else:
-                if carga_saque > 0:
-                    iniciar_saque_normal_anim(flutuante=False)
-                tempo_segurando_saque = 0
-        else:
-            # A bola segue a mão do sacador CPU
-            bola.x, bola.y = posicao_mao_saque(servidor)
-            bola.vel_x = 0
-            bola.vel_y = 0
+                    ator["x"] = ator["alvo_x"]
+                    j._avancar_idle()
+                    frames = j._frames_idle_dir if ator["dir"] else j._frames_idle_esq
+                    sprite = frames[j._anim_idle_frame]
 
-            timer_saque_cpu += 1
-            if timer_saque_cpu >= SAQUE_CPU_DELAY:
-                r_saque = random.random()
-                if r_saque < CHANCE_SAQUE_VIAGEM_CPU:
-                    iniciar_saque_viagem()  # CPU escolheu o saque de viagem
-                elif r_saque < CHANCE_SAQUE_VIAGEM_CPU + CHANCE_SAQUE_FLUTUANTE_CPU:
-                    iniciar_saque_normal_anim(flutuante=True)
-                else:
-                    angulo_saque = random.uniform(-0.3, 0.3)
-                    carga_saque = random.uniform(0.5, 0.85)
-                    iniciar_saque_normal_anim(flutuante=False)
+                sprite_esc = pygame.transform.scale(sprite, (tam, tam))
+                tela.blit(sprite_esc, (int(ator["x"]), ator["y"]))
 
-        atualizar_camera(bola.x, bola.y)
-        desenhar_quadra(camera_x, camera_y)
-        for jogador in time_esquerda + time_direita:
-            jogador.desenhar(tela, camera_x, camera_y)
-        bola.desenhar(tela, camera_x, camera_y)
+                if j.teclas is not None:
+                    cor_seta = (235, 60, 60) if j.rotulo.startswith("P2") else (60, 150, 255)
+                    cx = int(ator["x"]) + tam // 2
+                    cy = int(ator["y"]) - 10
+                    pts = [(cx - 6, cy - 5), (cx, cy + 2), (cx + 6, cy - 5)]
+                    pygame.draw.lines(tela, (10, 10, 10), False, [(px, py + 1) for px, py in pts], 5)
+                    pygame.draw.lines(tela, cor_seta, False, pts, 3)
 
-        if estado == "saque":  # ainda não sacou neste frame
-            # Indicador de força ou altura do toss, flutuando acima da cabeça do sacador
-            largura_barra = 60
-            x_barra = int(servidor.x - camera_x + servidor.largura / 2 - largura_barra / 2)
-            y_barra = int(servidor.y - camera_y - 45)
-            pygame.draw.rect(tela, BRANCO, (x_barra, y_barra, largura_barra, 10), 2)
-            if carga_toss_viagem > 0:
-                pygame.draw.rect(tela, (60, 180, 255), (x_barra + 2, y_barra + 2, int((largura_barra - 4) * carga_toss_viagem), 6))
-            else:
-                pygame.draw.rect(tela, (200, 50, 50), (x_barra + 2, y_barra + 2, int((largura_barra - 4) * carga_saque), 6))
+            texto_com_fundo("Os times entram em quadra!", fonte_media, 24)
+            texto_com_fundo("Espaco/Clique para pular", fonte_pequena, ALTURA - 38)
 
+            if todos_chegaram:
+                entrada_timer_espera -= 1
+                if entrada_timer_espera <= 0:
+                    iniciar_saque("esquerda")
+
+        # ============ ESTADO: SAQUE ============
+        elif estado == "saque":
             if servidor.teclas is not None:
-                texto_com_fundo("Esq/Dir: mover   Pular: saque normal   Espaco: jogar pro saque viagem/flutuante", fonte_pequena, ALTURA - 45)
+                teclas_pressionadas = CombinedKeys(pygame.key.get_pressed(), touch_controls.get_fake_keys())
+                campo_min, campo_max = limites_campo_atual()
 
-        if modo_treino:
-            texto_com_fundo("TREINO DE SAQUE", fonte_media, 15)
-            desenhar_dica_pausa()
-        else:
-            desenhar_hud_placar()
-        if _hum is not None:
-            touch_controls.set_state("saque")
-            touch_controls.draw(tela)
+                mov = 0
+                if teclas_pressionadas[servidor.teclas["esquerda"]]:
+                    mov -= 1
+                if teclas_pressionadas[servidor.teclas["direita"]]:
+                    mov += 1
 
-    # ============ ESTADO: SAQUE NORMAL (animacao suave sem controle) ============
-    elif estado == "saque_normal_anim":
-        bola.atualizar(MUNDO_LARGURA, CHAO_Y)
-        servidor._anim_serve_tick += 1
-        if bola.vel_y < 0:
-            # Subida leve: avanca ate o inicio da preparacao (frames 0..4)
-            if servidor._anim_serve_frame < 4 and servidor._anim_serve_tick >= 2:
-                servidor._anim_serve_tick = 0
-                servidor._anim_serve_frame += 1
-        else:
-            # Queda da bola: continua o resto da animacao e saca
-            if servidor._anim_serve_frame < FRAMES_SERVE - 1 and servidor._anim_serve_tick >= 1:
-                servidor._anim_serve_tick = 0
-                servidor._anim_serve_frame += 1
-            if bola.y >= servidor.hitbox_y - 6 or servidor._anim_serve_frame >= FRAMES_SERVE - 1:
-                executar_saque(carga_override=saque_normal_carga, flutuante=saque_flutuante_ativo)
-                servidor.sacando_anim = False
-
-        atualizar_camera(bola.x, bola.y)
-        desenhar_quadra(camera_x, camera_y)
-        for jogador in time_esquerda + time_direita:
-            jogador.desenhar(tela, camera_x, camera_y)
-        bola.desenhar(tela, camera_x, camera_y)
-        if modo_treino:
-            texto_com_fundo("TREINO DE SAQUE", fonte_media, 15)
-        else:
-            desenhar_hud_placar()
-
-    # ============ ESTADO: SAQUE DE VIAGEM (toss no ar, jogador espera pra pular) ============
-    elif estado == "saque_viagem":
-        teclas_pressionadas = CombinedKeys(pygame.key.get_pressed(), touch_controls.get_fake_keys())
-
-        # Permite ao jogador se movimentar atras da linha para ajustar o pulo
-        if servidor.teclas is not None:
-            campo_min, campo_max = limites_campo_atual()
-            mov = 0
-            if teclas_pressionadas[servidor.teclas["esquerda"]]:
-                mov -= 1
-            if teclas_pressionadas[servidor.teclas["direita"]]:
-                mov += 1
-            if mov != 0:
                 servidor.vel_x = mov * servidor.velocidade
                 servidor.x += servidor.vel_x
-                servidor._virado_direita = (mov > 0)
-            elif not saque_viagem_manual:
-                # No toque rapido, acompanha o arco do toss para nao perder a bola
-                alvo_mao_x = bola.x - servidor.largura // 2 - (16 if servidor.lado == "esquerda" else -16)
-                diff = alvo_mao_x - servidor.x
-                if abs(diff) > 2:
-                    passo = max(-5.5, min(5.5, diff))
-                    servidor.x += passo
-                    servidor.vel_x = passo
+                if mov != 0:
+                    servidor._virado_direita = (mov > 0)
+                else:
+                    servidor._virado_direita = (servidor.lado == "esquerda")
+
+                # Mantém o sacador atrás da linha de fundo sem invadir a quadra
+                if servidor.lado == "esquerda":
+                    servidor.x = max(0, min(servidor.x, campo_min - servidor.largura))
+                else:
+                    servidor.x = max(campo_max, min(servidor.x, MUNDO_LARGURA - servidor.largura))
+
+                # Sincroniza a bola com a mão do sacador
+                bola.x, bola.y = posicao_mao_saque(servidor)
+                bola.vel_x = 0
+                bola.vel_y = 0
+
+                if teclas_pressionadas[servidor.teclas["bloquear"]] and carga_saque == 0:
+                    tempo_segurando_viagem += 1
+                    if tempo_segurando_viagem >= 8:
+                        carga_toss_viagem = min(1.0, carga_toss_viagem + 0.025)
+                elif tempo_segurando_viagem > 0:
+                    if tempo_segurando_viagem < 8:
+                        iniciar_saque_viagem(pular_ja_solta=True, carga_toss=0.0, manual=False)
+                    else:
+                        iniciar_saque_viagem(pular_ja_solta=True, carga_toss=carga_toss_viagem, manual=True)
+                    tempo_segurando_viagem = 0
+                    carga_toss_viagem = 0.0
+                elif teclas_pressionadas[servidor.teclas["pular"]]:
+                    carga_saque = min(1.0, carga_saque + CARGA_SAQUE_PASSO)
+                else:
+                    if carga_saque > 0:
+                        iniciar_saque_normal_anim(flutuante=False)
+                    tempo_segurando_saque = 0
+            else:
+                # A bola segue a mão do sacador CPU
+                bola.x, bola.y = posicao_mao_saque(servidor)
+                bola.vel_x = 0
+                bola.vel_y = 0
+
+                timer_saque_cpu += 1
+                if timer_saque_cpu >= SAQUE_CPU_DELAY:
+                    r_saque = random.random()
+                    if r_saque < CHANCE_SAQUE_VIAGEM_CPU:
+                        iniciar_saque_viagem()  # CPU escolheu o saque de viagem
+                    elif r_saque < CHANCE_SAQUE_VIAGEM_CPU + CHANCE_SAQUE_FLUTUANTE_CPU:
+                        iniciar_saque_normal_anim(flutuante=True)
+                    else:
+                        angulo_saque = random.uniform(-0.3, 0.3)
+                        carga_saque = random.uniform(0.5, 0.85)
+                        iniciar_saque_normal_anim(flutuante=False)
+
+            atualizar_camera(bola.x, bola.y)
+            desenhar_quadra(camera_x, camera_y)
+            for jogador in time_esquerda + time_direita:
+                jogador.desenhar(tela, camera_x, camera_y)
+            bola.desenhar(tela, camera_x, camera_y)
+
+            if estado == "saque":  # ainda não sacou neste frame
+                # Indicador de força ou altura do toss, flutuando acima da cabeça do sacador
+                largura_barra = 60
+                x_barra = int(servidor.x - camera_x + servidor.largura / 2 - largura_barra / 2)
+                y_barra = int(servidor.y - camera_y - 45)
+                pygame.draw.rect(tela, BRANCO, (x_barra, y_barra, largura_barra, 10), 2)
+                if carga_toss_viagem > 0:
+                    pygame.draw.rect(tela, (60, 180, 255), (x_barra + 2, y_barra + 2, int((largura_barra - 4) * carga_toss_viagem), 6))
+                else:
+                    pygame.draw.rect(tela, (200, 50, 50), (x_barra + 2, y_barra + 2, int((largura_barra - 4) * carga_saque), 6))
+
+                if servidor.teclas is not None:
+                    texto_com_fundo("Esq/Dir: mover   Pular: saque normal   Espaco: jogar pro saque viagem/flutuante", fonte_pequena, ALTURA - 45)
+
+            if modo_treino:
+                texto_com_fundo("TREINO DE SAQUE", fonte_media, 15)
+                desenhar_dica_pausa()
+            else:
+                desenhar_hud_placar()
+            if _hum is not None:
+                touch_controls.set_state("saque")
+                touch_controls.draw(tela)
+
+        # ============ ESTADO: SAQUE NORMAL (animacao suave sem controle) ============
+        elif estado == "saque_normal_anim":
+            bola.atualizar(MUNDO_LARGURA, CHAO_Y)
+            servidor._anim_serve_tick += 1
+            if bola.vel_y < 0:
+                # Subida leve: avanca ate o inicio da preparacao (frames 0..4)
+                if servidor._anim_serve_frame < 4 and servidor._anim_serve_tick >= 2:
+                    servidor._anim_serve_tick = 0
+                    servidor._anim_serve_frame += 1
+            else:
+                # Queda da bola: continua o resto da animacao e saca
+                if servidor._anim_serve_frame < FRAMES_SERVE - 1 and servidor._anim_serve_tick >= 1:
+                    servidor._anim_serve_tick = 0
+                    servidor._anim_serve_frame += 1
+                if bola.y >= servidor.hitbox_y - 6 or servidor._anim_serve_frame >= FRAMES_SERVE - 1:
+                    executar_saque(carga_override=saque_normal_carga, flutuante=saque_flutuante_ativo)
+                    servidor.sacando_anim = False
+
+            atualizar_camera(bola.x, bola.y)
+            desenhar_quadra(camera_x, camera_y)
+            for jogador in time_esquerda + time_direita:
+                jogador.desenhar(tela, camera_x, camera_y)
+            bola.desenhar(tela, camera_x, camera_y)
+            if modo_treino:
+                texto_com_fundo("TREINO DE SAQUE", fonte_media, 15)
+            else:
+                desenhar_hud_placar()
+
+        # ============ ESTADO: SAQUE DE VIAGEM (toss no ar, jogador espera pra pular) ============
+        elif estado == "saque_viagem":
+            teclas_pressionadas = CombinedKeys(pygame.key.get_pressed(), touch_controls.get_fake_keys())
+
+            # Permite ao jogador se movimentar atras da linha para ajustar o pulo
+            if servidor.teclas is not None:
+                campo_min, campo_max = limites_campo_atual()
+                mov = 0
+                if teclas_pressionadas[servidor.teclas["esquerda"]]:
+                    mov -= 1
+                if teclas_pressionadas[servidor.teclas["direita"]]:
+                    mov += 1
+                if mov != 0:
+                    servidor.vel_x = mov * servidor.velocidade
+                    servidor.x += servidor.vel_x
+                    servidor._virado_direita = (mov > 0)
+                elif not saque_viagem_manual:
+                    # No toque rapido, acompanha o arco do toss para nao perder a bola
+                    alvo_mao_x = bola.x - servidor.largura // 2 - (16 if servidor.lado == "esquerda" else -16)
+                    diff = alvo_mao_x - servidor.x
+                    if abs(diff) > 2:
+                        passo = max(-5.5, min(5.5, diff))
+                        servidor.x += passo
+                        servidor.vel_x = passo
+                    else:
+                        servidor.vel_x = 0
+                    servidor._virado_direita = (servidor.lado == "esquerda")
                 else:
                     servidor.vel_x = 0
-                servidor._virado_direita = (servidor.lado == "esquerda")
-            else:
-                servidor.vel_x = 0
-                servidor._virado_direita = (servidor.lado == "esquerda")
-            if servidor.lado == "esquerda":
-                servidor.x = max(0, min(servidor.x, campo_min - servidor.largura))
-            else:
-                servidor.x = max(campo_max, min(servidor.x, MUNDO_LARGURA - servidor.largura))
+                    servidor._virado_direita = (servidor.lado == "esquerda")
+                if servidor.lado == "esquerda":
+                    servidor.x = max(0, min(servidor.x, campo_min - servidor.largura))
+                else:
+                    servidor.x = max(campo_max, min(servidor.x, MUNDO_LARGURA - servidor.largura))
 
-        # Atualiza a física da bola normalmente durante o toss
-        bola.atualizar(MUNDO_LARGURA, CHAO_Y)
+            # Atualiza a física da bola normalmente durante o toss
+            bola.atualizar(MUNDO_LARGURA, CHAO_Y)
 
-        # Detecta quando a tecla de pulo é solta
-        tecla_pulo_agora = servidor.teclas is not None and teclas_pressionadas[servidor.teclas["pular"]]
-        if not tecla_pulo_agora:
-            saque_viagem_tecla_liberada = True
+            # Detecta quando a tecla de pulo é solta
+            tecla_pulo_agora = servidor.teclas is not None and teclas_pressionadas[servidor.teclas["pular"]]
+            if not tecla_pulo_agora:
+                saque_viagem_tecla_liberada = True
 
-        bola_no_apice = (not saque_viagem_manual) and (bola.vel_y >= 0)
-        pular_manual = saque_viagem_tecla_liberada and tecla_pulo_agora
+            bola_no_apice = (not saque_viagem_manual) and (bola.vel_y >= 0)
+            pular_manual = saque_viagem_tecla_liberada and tecla_pulo_agora
 
-        if bola_no_apice or pular_manual:
-            servidor.vel_y = servidor.forca_pulo
-            servidor.no_chao = False
-            servidor.bloqueando = False
-            if servidor.teclas is not None:
-                # No ar: W/Cima -> Saque Viagem (ataque) | S/Baixo -> Saque Flutuante
-                servidor.atacando = False
-                servidor._pular_pressionado_antes = teclas_pressionadas[servidor.teclas["pular"]]
-            else:
-                servidor.atacando = True
-                servidor._pular_pressionado_antes = False
-                servidor._ativar_toque("ataque", frames=60)
-            saque_em_andamento = True  # saque nao conta como 1o toque do rally
-            estado = "jogando"
-        elif bola.y + bola.raio >= CHAO_Y:
-            saque_em_andamento = True
-            estado = "jogando"
+            if bola_no_apice or pular_manual:
+                servidor.vel_y = servidor.forca_pulo
+                servidor.no_chao = False
+                servidor.bloqueando = False
+                if servidor.teclas is not None:
+                    # No ar: W/Cima -> Saque Viagem (ataque) | S/Baixo -> Saque Flutuante
+                    servidor.atacando = False
+                    servidor._pular_pressionado_antes = teclas_pressionadas[servidor.teclas["pular"]]
+                else:
+                    servidor.atacando = True
+                    servidor._pular_pressionado_antes = False
+                    servidor._ativar_toque("ataque", frames=60)
+                saque_em_andamento = True  # saque nao conta como 1o toque do rally
+                estado = "jogando"
+            elif bola.y + bola.raio >= CHAO_Y:
+                saque_em_andamento = True
+                estado = "jogando"
 
-        # Desenha a cena durante o toss
-        atualizar_camera(bola.x, bola.y)
-        todos_jogadores = time_esquerda + time_direita
-        desenhar_quadra(camera_x, camera_y)
-        for jogador in todos_jogadores:
-            jogador.desenhar(tela, camera_x, camera_y)
-        bola.desenhar(tela, camera_x, camera_y)
-        if modo_treino:
-            texto_com_fundo("TREINO DE SAQUE", fonte_media, 15)
-        else:
-            desenhar_hud_placar()
-        if servidor.teclas is not None:
-            texto_com_fundo("No ar: W/Cima = Saque Viagem  |  S/Baixo = Saque Flutuante", fonte_pequena, ALTURA - 45)
-
-    # ============ ESTADO: JOGANDO ============
-    elif estado == "jogando":
-        if critico_impact_frames > 0:
-            critico_impact_frames -= 1
+            # Desenha a cena durante o toss
+            atualizar_camera(bola.x, bola.y)
             todos_jogadores = time_esquerda + time_direita
             desenhar_quadra(camera_x, camera_y)
             for jogador in todos_jogadores:
                 jogador.desenhar(tela, camera_x, camera_y)
             bola.desenhar(tela, camera_x, camera_y)
-            flash = pygame.Surface((LARGURA, ALTURA))
-            flash.set_alpha(55)
-            flash.fill((255, 245, 200))
-            tela.blit(flash, (0, 0))
-            desenhar_efeito_critico()
             if modo_treino:
-                texto_com_fundo(f"TREINO DE {treino_tipo.upper()}", fonte_media, 15)
-                desenhar_hud_ultimo_ataque(52)
+                texto_com_fundo("TREINO DE SAQUE", fonte_media, 15)
             else:
                 desenhar_hud_placar()
-            pygame.display.flip()
-            relogio.tick(FPS)
-            continue
+            if servidor.teclas is not None:
+                texto_com_fundo("Toque PULAR para saltar e escolher Viagem ou Flutuante", fonte_pequena, ALTURA - 120)
+            if _hum is not None:
+                touch_controls.set_state("saque_viagem")
+                touch_controls.draw(tela)
 
-        teclas_pressionadas = CombinedKeys(pygame.key.get_pressed(), touch_controls.get_fake_keys())
-
-        for time in (time_esquerda, time_direita):
-            humanos = [j for j in time if j.teclas is not None]
-            cpus = [j for j in time if j.teclas is None]
-            for jogador in humanos:
-                estava_prep = jogador.preparando_pulo
-                estava_merg = jogador.mergulhando
-                jogador.atualizar(teclas_pressionadas, MUNDO_LARGURA, CHAO_Y, bola=bola,
-                                  preparo_ataque=config_preparo_ataque, assist_recepcao=config_assist_recepcao)
-                if (not estava_prep and jogador.preparando_pulo) or (not estava_merg and jogador.mergulhando):
-                    emitir_poeira(jogador.x + jogador.largura / 2, CHAO_Y)
-            lado_do_time = time[0].lado if time else None
-            numero_toque_estimado = (toques_lado_atual + 1) if lado_do_time == lado_atual else None
-            atualizar_time_cpu(cpus, bola, MUNDO_LARGURA, CHAO_Y, numero_toque_estimado, todos_time=time)
-
-        bola.atualizar(MUNDO_LARGURA, CHAO_Y)
-
-        lado_da_bola = "esquerda" if bola.x < MUNDO_LARGURA // 2 else "direita"
-        if lado_da_bola != lado_atual:
-            lado_atual = lado_da_bola
-            toques_lado_atual = 0
-            jogador_primeiro_toque = None
-            for _j in (time_esquerda if lado_da_bola == "esquerda" else time_direita):
-                _j.ultimo_tipo_levantamento = None
-                _j.jogada_planejada = None
-                _j.alvo_levantamento = None
-
-        todos_jogadores = time_esquerda + time_direita
-        ultimo_duplo_toque_lado = None  # lado do jogador que cometeu duplo toque neste frame
-        for jogador in todos_jogadores:
-            estava_bloqueando = jogador.bloqueando
-            estava_mergulhando = jogador.mergulhando
-            vel_entrada_bola = (bola.vel_x ** 2 + bola.vel_y ** 2) ** 0.5
-            numero_toque = toques_lado_atual + 1 if jogador.lado == lado_atual else None
-            # Levantador humano com mira clicada (ou no 2o toque do time) levanta ao encostar na bola
-            if (jogador.papel == "levantador" and jogador.teclas is not None and
-                    not jogador.pode_tocar and not jogador.atacando and not jogador.bloqueando and
-                    (jogador.alvo_levantamento is not None or numero_toque == 2)):
-                escolha_lev = jogador.jogada_planejada if jogador.jogada_planejada in ("central", "ponteiro") else "ponteiro"
-                jogador.ultimo_tipo_levantamento = escolha_lev
-                jogador._ativar_toque("toque_rapido" if escolha_lev == "central" else "toque_alto", frames=20)
-            toque = bola.colidir_com_jogador(jogador, numero_toque=numero_toque, largura_mundo=MUNDO_LARGURA)
-            if toque == "duplo_toque":
-                # Falta: mesmo jogador tocou a bola duas vezes seguidas → ponto pro adversário
-                ultimo_duplo_toque_lado = jogador.lado
-            elif toque:
-                if jogador.atacando:
-                    jogador.iniciar_corte()   # attack apenas para cortadas
-                    if bola.ultimo_ataque_kmh > 0:
-                        popup_kmh_txt = f"{bola.ultimo_ataque_kmh} km/h"
-                        popup_kmh_x = bola.x
-                        popup_kmh_y = bola.y - 36
-                        popup_kmh_timer = 38
-                        hud_ataque_kmh = bola.ultimo_ataque_kmh
-                        hud_ataque_alt_m = bola.ultimo_ataque_altura_m
-                        hud_ataque_timer = 180
-                        if bola.ultimo_ataque_critico:
-                            popup_kmh_cor = (255, 220, 50)
-                            hud_ataque_cor = (255, 220, 50)
-                            shake_frames = 5
-                        elif bola.ultimo_ataque_pico:
-                            popup_kmh_cor = (100, 235, 255)
-                            hud_ataque_cor = (100, 235, 255)
-                            shake_frames = 3
-                        else:
-                            popup_kmh_cor = (255, 255, 255)
-                            hud_ataque_cor = (255, 255, 255)
-                    if bola.ultimo_ataque_critico:
-                        critico_impact_frames = 2
-                        critico_slowmo_frames = 10
-                        critico_texto_timer = 35
-                        critico_texto_x = bola.x
-                        critico_texto_y = bola.y - 18
+        # ============ ESTADO: JOGANDO ============
+        elif estado == "jogando":
+            if critico_impact_frames > 0:
+                critico_impact_frames -= 1
+                todos_jogadores = time_esquerda + time_direita
+                desenhar_quadra(camera_x, camera_y)
+                for jogador in todos_jogadores:
+                    jogador.desenhar(tela, camera_x, camera_y)
+                bola.desenhar(tela, camera_x, camera_y)
+                flash = pygame.Surface((LARGURA, ALTURA))
+                flash.set_alpha(55)
+                flash.fill((255, 245, 200))
+                tela.blit(flash, (0, 0))
+                desenhar_efeito_critico()
+                if modo_treino:
+                    texto_com_fundo(f"TREINO DE {treino_tipo.upper()}", fonte_media, 15)
+                    desenhar_hud_ultimo_ataque(52)
                 else:
-                    jogador.iniciar_toque()   # apenas para toques normais (não ataques)
-                    if bola.ultimo_toque_foi_wipe:
-                        popup_kmh_txt = "EXPLOROU!"
-                        popup_kmh_cor = (255, 165, 45)
-                        popup_kmh_x = bola.x
-                        popup_kmh_y = bola.y - 30
-                        popup_kmh_timer = 40
-                        shake_frames = 3
-                    # Stamina estilo The Spike: recepcao em pe gasta stamina; peixinho custa 0
-                    if (not estava_bloqueando and not estava_mergulhando and not modo_treino and
-                            numero_toque == 1 and vel_entrada_bola > 9.0):
-                        dano = max(6.0, min(38.0, (vel_entrada_bola - 6.0) * 2.2)) * getattr(jogador, "stamina_res_mult", 1.0)
-                        if jogador.lado == "esquerda":
-                            stamina_esquerda = max(0.0, stamina_esquerda - dano)
-                            quebrou = (stamina_esquerda <= 0.0)
-                        else:
-                            stamina_direita = max(0.0, stamina_direita - dano)
-                            quebrou = (stamina_direita <= 0.0)
-                        if quebrou:
-                            bola.vel_x = -3.8 if jogador.lado == "esquerda" else 3.8
-                            bola.vel_y = -9.0
-                            popup_kmh_txt = "QUEBROU!"
-                            popup_kmh_cor = (255, 70, 70)
+                    desenhar_hud_placar()
+                pygame.display.flip()
+                relogio.tick(CONFIG_FPS)
+                continue
+
+            # Processa comandos de levantamento do celular (Modo Basico / Avancado) e assistencia
+            lev_mob = obter_levantador_humano()
+            if lev_mob is not None and touch_controls.set_action_req is not None:
+                req = touch_controls.set_action_req
+                campo_min, campo_max = limites_campo_atual()
+                meio_rede = REDE_X + REDE_LARGURA // 2
+                dir_rede_l = 1 if lev_mob.lado == "esquerda" else -1
+                if req == "alta":
+                    ax = float(REDE_X - 225) if lev_mob.lado == "esquerda" else float(REDE_X + REDE_LARGURA + 225)
+                    ay = float(CHAO_Y - 330)
+                    lev_mob.alvo_levantamento = (ax, ay)
+                    lev_mob.jogada_planejada = "ponteiro"
+                    lev_mob.ultimo_tipo_levantamento = "ponteiro"
+                    lev_mob._ativar_toque("toque_alto", frames=50)
+                    touch_controls.set_action_req = None
+                elif req == "rapida":
+                    ax = float(REDE_X - 95) if lev_mob.lado == "esquerda" else float(REDE_X + REDE_LARGURA + 95)
+                    ay = float(CHAO_Y - 235)
+                    lev_mob.alvo_levantamento = (ax, ay)
+                    lev_mob.jogada_planejada = "central"
+                    lev_mob.ultimo_tipo_levantamento = "central"
+                    lev_mob._ativar_toque("toque_rapido", frames=50)
+                    touch_controls.set_action_req = None
+                elif isinstance(req, tuple) and req[0] == "drag":
+                    _, dx_d, dy_d = req
+                    # Arrastar para a frente (direcao da rede) aproxima da rede (CEN); para tras afasta (PON)
+                    base_dist = 185.0 - max(-110.0, min(110.0, dx_d * dir_rede_l * 1.4))
+                    ax = (REDE_X - base_dist) if lev_mob.lado == "esquerda" else (REDE_X + REDE_LARGURA + base_dist)
+                    ax = max(float(campo_min + 25), min(float(campo_max - 25), ax))
+                    ay = max(110.0, min(float(CHAO_Y - 135), float(CHAO_Y - 285) + dy_d * 1.3))
+                    tipo_d = "central" if abs(ax - meio_rede) < 165 else "ponteiro"
+                    lev_mob.alvo_levantamento = (ax, ay)
+                    lev_mob.jogada_planejada = tipo_d
+                    lev_mob.ultimo_tipo_levantamento = tipo_d
+                    lev_mob._ativar_toque("toque_rapido" if tipo_d == "central" else "toque_alto", frames=50)
+
+            # Assistencia de posicionamento para o levantador humano no celular durante o 2o toque
+            if (lev_mob is not None and config_assist_recepcao and touch_controls.set_segurando and
+                    lado_atual == lev_mob.lado and toques_lado_atual == 1 and
+                    not teclas_pressionadas[lev_mob.teclas["esquerda"]] and
+                    not teclas_pressionadas[lev_mob.teclas["direita"]]):
+                pouso_lev = _prever_pouso_x(bola, CHAO_Y - 30)
+                diff_lev = pouso_lev - (lev_mob.x + lev_mob.largura / 2)
+                if abs(diff_lev) > 10:
+                    dir_l = 1 if diff_lev > 0 else -1
+                    lev_mob.x += dir_l * min(lev_mob.velocidade, abs(diff_lev))
+                    lev_mob.vel_x = dir_l * lev_mob.velocidade
+
+            teclas_pressionadas = CombinedKeys(pygame.key.get_pressed(), touch_controls.get_fake_keys())
+
+            for time in (time_esquerda, time_direita):
+                humanos = [j for j in time if j.teclas is not None]
+                cpus = [j for j in time if j.teclas is None]
+                for jogador in humanos:
+                    estava_prep = jogador.preparando_pulo
+                    estava_merg = jogador.mergulhando
+                    jogador.atualizar(teclas_pressionadas, MUNDO_LARGURA, CHAO_Y, bola=bola,
+                                      preparo_ataque=config_preparo_ataque, assist_recepcao=config_assist_recepcao)
+                    if (not estava_prep and jogador.preparando_pulo) or (not estava_merg and jogador.mergulhando):
+                        emitir_poeira(jogador.x + jogador.largura / 2, CHAO_Y)
+                lado_do_time = time[0].lado if time else None
+                numero_toque_estimado = (toques_lado_atual + 1) if lado_do_time == lado_atual else None
+                atualizar_time_cpu(cpus, bola, MUNDO_LARGURA, CHAO_Y, numero_toque_estimado, todos_time=time)
+
+            bola.atualizar(MUNDO_LARGURA, CHAO_Y)
+
+            lado_da_bola = "esquerda" if bola.x < MUNDO_LARGURA // 2 else "direita"
+            if lado_da_bola != lado_atual:
+                lado_atual = lado_da_bola
+                toques_lado_atual = 0
+                jogador_primeiro_toque = None
+                for _j in (time_esquerda if lado_da_bola == "esquerda" else time_direita):
+                    _j.ultimo_tipo_levantamento = None
+                    _j.jogada_planejada = None
+                    _j.alvo_levantamento = None
+
+            todos_jogadores = time_esquerda + time_direita
+            ultimo_duplo_toque_lado = None  # lado do jogador que cometeu duplo toque neste frame
+            for jogador in todos_jogadores:
+                estava_bloqueando = jogador.bloqueando
+                estava_mergulhando = jogador.mergulhando
+                vel_entrada_bola = (bola.vel_x ** 2 + bola.vel_y ** 2) ** 0.5
+                numero_toque = toques_lado_atual + 1 if jogador.lado == lado_atual else None
+                # Levantador humano com mira clicada (ou no 2o toque do time) levanta ao encostar na bola
+                if (jogador.papel == "levantador" and jogador.teclas is not None and
+                        not jogador.pode_tocar and not jogador.atacando and not jogador.bloqueando and
+                        (jogador.alvo_levantamento is not None or numero_toque == 2)):
+                    escolha_lev = jogador.jogada_planejada if jogador.jogada_planejada in ("central", "ponteiro") else "ponteiro"
+                    jogador.ultimo_tipo_levantamento = escolha_lev
+                    jogador._ativar_toque("toque_rapido" if escolha_lev == "central" else "toque_alto", frames=20)
+                toque = bola.colidir_com_jogador(jogador, numero_toque=numero_toque, largura_mundo=MUNDO_LARGURA)
+                if toque == "duplo_toque":
+                    # Falta: mesmo jogador tocou a bola duas vezes seguidas → ponto pro adversário
+                    ultimo_duplo_toque_lado = jogador.lado
+                elif toque:
+                    if jogador.atacando:
+                        jogador.iniciar_corte()   # attack apenas para cortadas
+                        if bola.ultimo_ataque_kmh > 0:
+                            popup_kmh_txt = f"{bola.ultimo_ataque_kmh} km/h"
+                            popup_kmh_x = bola.x
+                            popup_kmh_y = bola.y - 36
+                            popup_kmh_timer = 38
+                            hud_ataque_kmh = bola.ultimo_ataque_kmh
+                            hud_ataque_alt_m = bola.ultimo_ataque_altura_m
+                            hud_ataque_timer = 180
+                            if bola.ultimo_ataque_critico:
+                                popup_kmh_cor = (255, 220, 50)
+                                hud_ataque_cor = (255, 220, 50)
+                                shake_frames = 5
+                            elif bola.ultimo_ataque_pico:
+                                popup_kmh_cor = (100, 235, 255)
+                                hud_ataque_cor = (100, 235, 255)
+                                shake_frames = 3
+                            else:
+                                popup_kmh_cor = (255, 255, 255)
+                                hud_ataque_cor = (255, 255, 255)
+                        if bola.ultimo_ataque_critico:
+                            critico_impact_frames = 2
+                            critico_slowmo_frames = 10
+                            critico_texto_timer = 35
+                            critico_texto_x = bola.x
+                            critico_texto_y = bola.y - 18
+                    else:
+                        jogador.iniciar_toque()   # apenas para toques normais (não ataques)
+                        if bola.ultimo_toque_foi_wipe:
+                            popup_kmh_txt = "EXPLOROU!"
+                            popup_kmh_cor = (255, 165, 45)
                             popup_kmh_x = bola.x
                             popup_kmh_y = bola.y - 30
-                            popup_kmh_timer = 45
-                            shake_frames = 6
-                ultimo_toque_lado = jogador.lado
-                if modo_treino and treino_tipo == "defesa":
-                    treino_defendeu = True
-                # Toque de bloqueio não conta como um dos 3 toques do time (regra real do vôlei)
-                if jogador.lado == lado_atual and not estava_bloqueando:
-                    if saque_em_andamento:
-                        # Saque de viagem nao conta como 1o toque do rally
-                        saque_em_andamento = False
-                    else:
-                        if numero_toque == 1:
-                            jogador_primeiro_toque = jogador
-                        toques_lado_atual += 1
+                            popup_kmh_timer = 40
+                            shake_frames = 3
+                        # Stamina estilo The Spike: recepcao em pe gasta stamina; peixinho custa 0
+                        if (not estava_bloqueando and not estava_mergulhando and not modo_treino and
+                                numero_toque == 1 and vel_entrada_bola > 9.0):
+                            dano = max(6.0, min(38.0, (vel_entrada_bola - 6.0) * 2.2)) * getattr(jogador, "stamina_res_mult", 1.0)
+                            if jogador.lado == "esquerda":
+                                stamina_esquerda = max(0.0, stamina_esquerda - dano)
+                                quebrou = (stamina_esquerda <= 0.0)
+                            else:
+                                stamina_direita = max(0.0, stamina_direita - dano)
+                                quebrou = (stamina_direita <= 0.0)
+                            if quebrou:
+                                bola.vel_x = -3.8 if jogador.lado == "esquerda" else 3.8
+                                bola.vel_y = -9.0
+                                popup_kmh_txt = "QUEBROU!"
+                                popup_kmh_cor = (255, 70, 70)
+                                popup_kmh_x = bola.x
+                                popup_kmh_y = bola.y - 30
+                                popup_kmh_timer = 45
+                                shake_frames = 6
+                    ultimo_toque_lado = jogador.lado
+                    if modo_treino and treino_tipo == "defesa":
+                        treino_defendeu = True
+                    # Toque de bloqueio não conta como um dos 3 toques do time (regra real do vôlei)
+                    if jogador.lado == lado_atual and not estava_bloqueando:
+                        if saque_em_andamento:
+                            # Saque de viagem nao conta como 1o toque do rally
+                            saque_em_andamento = False
+                        else:
+                            if numero_toque == 1:
+                                jogador_primeiro_toque = jogador
+                            toques_lado_atual += 1
 
-        bola.colidir_com_rede(REDE_X, REDE_Y, REDE_LARGURA, REDE_ALTURA)
-
-        if modo_treino:
-            if bola.y + bola.raio >= CHAO_Y:
-                campo_min, campo_max = limites_campo_atual()
-                if treino_tipo == "saque":
-                    if bola.x > REDE_X + REDE_LARGURA and bola.x <= campo_max:
-                        treino_feedback = "BOLA DENTRO!"
-                    elif bola.x <= REDE_X + REDE_LARGURA:
-                        treino_feedback = "NAO PASSOU A REDE"
-                    else:
-                        treino_feedback = "BOLA FORA!"
-                elif treino_tipo == "ataque":
-                    if bola.x > REDE_X + REDE_LARGURA and bola.x <= campo_max:
-                        treino_feedback = "OTIMO ATAQUE!"
-                    elif bola.x > campo_max:
-                        treino_feedback = "BOLA FORA!"
-                    else:
-                        treino_feedback = "TENTE DE NOVO!"
-                else:  # defesa
-                    treino_feedback = "BOA DEFESA!" if treino_defendeu else "BOLA CAIU!"
-                treino_timer_espera = 120  # 2 segundos a 60 FPS
-                estado = "treino_espera"
-        else:
-            ponto_para = None
-            ultimo_ponto_foi_fora = False      # reseta a cada frame dentro do estado jogando
-            ultimo_ponto_foi_duplo_toque = False  # idem
-            if ultimo_duplo_toque_lado is not None:
-                # Falta por duplo toque: ponto para o time adversário
-                ponto_para = "direita" if ultimo_duplo_toque_lado == "esquerda" else "esquerda"
-                ultimo_ponto_foi_duplo_toque = True
-            elif toques_lado_atual > 3:
-                ponto_para = "direita" if lado_atual == "esquerda" else "esquerda"
-            elif bola.y + bola.raio >= CHAO_Y:
-                campo_min, campo_max = limites_campo_atual()
-                margem_linha = bola.raio
-                dentro_da_quadra = (campo_min - margem_linha) <= bola.x <= (campo_max + margem_linha)
-                if dentro_da_quadra:
-                    ponto_para = "direita" if bola.x < MUNDO_LARGURA // 2 else "esquerda"
-                else:
-                    # Bola caiu fora da linha: falta de quem bateu por último, ponto pro outro time
-                    ponto_para = "direita" if ultimo_toque_lado == "esquerda" else "esquerda"
-                    ultimo_ponto_foi_fora = True
-
-            if ponto_para in ("esquerda", "direita"):
-                if ponto_para == "esquerda":
-                    placar_esquerda += 1
-                else:
-                    placar_direita += 1
-                som_ponto.play()
-                juiz_pose = "aponta_esquerda" if ponto_para == "esquerda" else "aponta_direita"
-
-                diferenca = abs(placar_esquerda - placar_direita)
-                if (placar_esquerda >= PONTOS_POR_SET or placar_direita >= PONTOS_POR_SET) and diferenca >= 2:
-                    if placar_esquerda > placar_direita:
-                        sets_esquerda += 1
-                    else:
-                        sets_direita += 1
-                    estado = "fim_set"
-                else:
-                    proximo_saque_lado = ponto_para
-                    timer_pausa_ponto = PAUSA_PONTO_FRAMES
-                    estado = "ponto_marcado"
-
-        atualizar_camera(bola.x, bola.y)
-
-        if estado == "jogando":
-            cam_draw_x, cam_draw_y = camera_x, camera_y
-            if shake_frames > 0:
-                shake_frames -= 1
-                cam_draw_x += random.randint(-5, 5)
-                cam_draw_y += random.randint(-4, 4)
-            desenhar_quadra(cam_draw_x, cam_draw_y)
-            desenhar_marcador_queda()
-            desenhar_mira_levantamento(cam_draw_x, cam_draw_y)
-            atualizar_e_desenhar_efeitos_campo(cam_draw_x, cam_draw_y)
-            for jogador in todos_jogadores:
-                jogador.desenhar(tela, cam_draw_x, cam_draw_y)
-            bola.desenhar(tela, cam_draw_x, cam_draw_y)
-            desenhar_efeito_critico()
+            bola.colidir_com_rede(REDE_X, REDE_Y, REDE_LARGURA, REDE_ALTURA)
 
             if modo_treino:
-                texto_com_fundo(f"TREINO DE {treino_tipo.upper()}", fonte_media, 15)
-                desenhar_hud_ultimo_ataque(52)
+                if bola.y + bola.raio >= CHAO_Y:
+                    campo_min, campo_max = limites_campo_atual()
+                    if treino_tipo == "saque":
+                        if bola.x > REDE_X + REDE_LARGURA and bola.x <= campo_max:
+                            treino_feedback = "BOLA DENTRO!"
+                        elif bola.x <= REDE_X + REDE_LARGURA:
+                            treino_feedback = "NAO PASSOU A REDE"
+                        else:
+                            treino_feedback = "BOLA FORA!"
+                    elif treino_tipo == "ataque":
+                        if bola.x > REDE_X + REDE_LARGURA and bola.x <= campo_max:
+                            treino_feedback = "OTIMO ATAQUE!"
+                        elif bola.x > campo_max:
+                            treino_feedback = "BOLA FORA!"
+                        else:
+                            treino_feedback = "TENTE DE NOVO!"
+                    else:  # defesa
+                        treino_feedback = "BOA DEFESA!" if treino_defendeu else "BOLA CAIU!"
+                    treino_timer_espera = 120  # 2 segundos a 60 FPS
+                    estado = "treino_espera"
             else:
+                ponto_para = None
+                ultimo_ponto_foi_fora = False      # reseta a cada frame dentro do estado jogando
+                ultimo_ponto_foi_duplo_toque = False  # idem
+                if ultimo_duplo_toque_lado is not None:
+                    # Falta por duplo toque: ponto para o time adversário
+                    ponto_para = "direita" if ultimo_duplo_toque_lado == "esquerda" else "esquerda"
+                    ultimo_ponto_foi_duplo_toque = True
+                elif toques_lado_atual > 3:
+                    ponto_para = "direita" if lado_atual == "esquerda" else "esquerda"
+                elif bola.y + bola.raio >= CHAO_Y:
+                    campo_min, campo_max = limites_campo_atual()
+                    margem_linha = bola.raio
+                    dentro_da_quadra = (campo_min - margem_linha) <= bola.x <= (campo_max + margem_linha)
+                    if dentro_da_quadra:
+                        ponto_para = "direita" if bola.x < MUNDO_LARGURA // 2 else "esquerda"
+                    else:
+                        # Bola caiu fora da linha: falta de quem bateu por último, ponto pro outro time
+                        ponto_para = "direita" if ultimo_toque_lado == "esquerda" else "esquerda"
+                        ultimo_ponto_foi_fora = True
+
+                if ponto_para in ("esquerda", "direita"):
+                    if ponto_para == "esquerda":
+                        placar_esquerda += 1
+                    else:
+                        placar_direita += 1
+                    som_ponto.play()
+                    juiz_pose = "aponta_esquerda" if ponto_para == "esquerda" else "aponta_direita"
+
+                    diferenca = abs(placar_esquerda - placar_direita)
+                    if (placar_esquerda >= PONTOS_POR_SET or placar_direita >= PONTOS_POR_SET) and diferenca >= 2:
+                        if placar_esquerda > placar_direita:
+                            sets_esquerda += 1
+                        else:
+                            sets_direita += 1
+                        estado = "fim_set"
+                    else:
+                        proximo_saque_lado = ponto_para
+                        timer_pausa_ponto = PAUSA_PONTO_FRAMES
+                        estado = "ponto_marcado"
+
+            atualizar_camera(bola.x, bola.y)
+
+            if estado == "jogando":
+                cam_draw_x, cam_draw_y = camera_x, camera_y
+                if shake_frames > 0:
+                    shake_frames -= 1
+                    cam_draw_x += random.randint(-5, 5)
+                    cam_draw_y += random.randint(-4, 4)
+                desenhar_quadra(cam_draw_x, cam_draw_y)
+                desenhar_marcador_queda()
+                desenhar_mira_levantamento(cam_draw_x, cam_draw_y)
+                atualizar_e_desenhar_efeitos_campo(cam_draw_x, cam_draw_y)
+                for jogador in todos_jogadores:
+                    jogador.desenhar(tela, cam_draw_x, cam_draw_y)
+                bola.desenhar(tela, cam_draw_x, cam_draw_y)
+                desenhar_efeito_critico()
+
+                if modo_treino:
+                    texto_com_fundo(f"TREINO DE {treino_tipo.upper()}", fonte_media, 15)
+                    desenhar_hud_ultimo_ataque(52)
+                else:
+                    desenhar_hud_placar()
+                desenhar_dica_pausa()
+                if _hum is not None:
+                    if saque_em_andamento and (_hum is servidor) and not _hum.no_chao:
+                        touch_controls.set_state("saque_ar")
+                    else:
+                        _modo_lev_ui = None
+                        if _hum.papel == "levantador" and lado_atual == _hum.lado and toques_lado_atual == 1:
+                            _modo_lev_ui = config_lev_mobile
+                        touch_controls.set_state("jogando", _hum.no_chao, _modo_lev_ui)
+                    touch_controls.draw(tela)
+            elif estado == "treino_espera":
+                desenhar_quadra(camera_x, camera_y)
+                for jogador in todos_jogadores:
+                    jogador.desenhar(tela, camera_x, camera_y)
+                bola.desenhar(tela, camera_x, camera_y)
+                desenhar_efeito_critico()
+                texto_com_fundo(f"TREINO DE {treino_tipo.upper()}", fonte_media, 15)
+                if treino_feedback:
+                    texto_com_fundo(treino_feedback, fonte_grande, 140)
+            elif estado == "fim_set":
+                desenhar_quadra(camera_x, camera_y)
+                texto_com_fundo("FIM DO SET!", fonte_grande, 150)
+                texto_com_fundo(f"Sets: {sets_esquerda} - {sets_direita}", fonte_media, 255)
+                if not (sets_esquerda >= SETS_PARA_VENCER or sets_direita >= SETS_PARA_VENCER):
+                    texto_com_fundo("Pressione ESPAÇO/Clique para o próximo set (troca de lados)", fonte_pequena, 315)
+            elif estado == "ponto_marcado":
+                desenhar_quadra(camera_x, camera_y)
+                for jogador in todos_jogadores:
+                    jogador.desenhar(tela, camera_x, camera_y)
+                bola.desenhar(tela, camera_x, camera_y)
+                desenhar_efeito_critico()
                 desenhar_hud_placar()
-            desenhar_dica_pausa()
-            if _hum is not None:
-                touch_controls.set_state("jogando", _hum.no_chao)
-                touch_controls.draw(tela)
+                _msg_ponto = ("PONTO! (DUPLO TOQUE)" if ultimo_ponto_foi_duplo_toque
+                              else "PONTO! (BOLA FORA)" if ultimo_ponto_foi_fora
+                              else "PONTO!")
+                texto_com_fundo(_msg_ponto, fonte_grande, 140)
+
+        # ============ ESTADO: ESPERA DO TREINO (2 segundos apos bola tocar o chao) ============
         elif estado == "treino_espera":
+            teclas_pressionadas = CombinedKeys(pygame.key.get_pressed(), touch_controls.get_fake_keys())
+            for jogador in time_esquerda:
+                jogador.atualizar(teclas_pressionadas, MUNDO_LARGURA, CHAO_Y, bola=bola,
+                                  preparo_ataque=config_preparo_ataque, assist_recepcao=config_assist_recepcao)
+            bola.atualizar(MUNDO_LARGURA, CHAO_Y)
+            bola.colidir_com_rede(REDE_X, REDE_Y, REDE_LARGURA, REDE_ALTURA)
+            atualizar_camera(bola.x, bola.y)
+
             desenhar_quadra(camera_x, camera_y)
-            for jogador in todos_jogadores:
+            for jogador in time_esquerda:
                 jogador.desenhar(tela, camera_x, camera_y)
             bola.desenhar(tela, camera_x, camera_y)
-            desenhar_efeito_critico()
             texto_com_fundo(f"TREINO DE {treino_tipo.upper()}", fonte_media, 15)
             if treino_feedback:
                 texto_com_fundo(treino_feedback, fonte_grande, 140)
-        elif estado == "fim_set":
-            desenhar_quadra(camera_x, camera_y)
-            texto_com_fundo("FIM DO SET!", fonte_grande, 150)
-            texto_com_fundo(f"Sets: {sets_esquerda} - {sets_direita}", fonte_media, 255)
-            if not (sets_esquerda >= SETS_PARA_VENCER or sets_direita >= SETS_PARA_VENCER):
-                texto_com_fundo("Pressione ESPAÇO/Clique para o próximo set (troca de lados)", fonte_pequena, 315)
+            desenhar_dica_pausa()
+
+            treino_timer_espera -= 1
+            if treino_timer_espera <= 0:
+                iniciar_rodada_treino(reposicionar_jogador=False)
+
+        # ============ ESTADO: PONTO MARCADO (pausa curta antes do próximo saque) ============
         elif estado == "ponto_marcado":
+            timer_pausa_ponto -= 1
             desenhar_quadra(camera_x, camera_y)
-            for jogador in todos_jogadores:
+            for jogador in time_esquerda + time_direita:
                 jogador.desenhar(tela, camera_x, camera_y)
             bola.desenhar(tela, camera_x, camera_y)
-            desenhar_efeito_critico()
-            desenhar_hud_placar()
+            if modo_treino:
+                texto_com_fundo("TREINO DE SAQUE", fonte_media, 15)
+            else:
+                desenhar_hud_placar()
             _msg_ponto = ("PONTO! (DUPLO TOQUE)" if ultimo_ponto_foi_duplo_toque
                           else "PONTO! (BOLA FORA)" if ultimo_ponto_foi_fora
                           else "PONTO!")
             texto_com_fundo(_msg_ponto, fonte_grande, 140)
 
-    # ============ ESTADO: ESPERA DO TREINO (2 segundos apos bola tocar o chao) ============
-    elif estado == "treino_espera":
-        teclas_pressionadas = CombinedKeys(pygame.key.get_pressed(), touch_controls.get_fake_keys())
-        for jogador in time_esquerda:
-            jogador.atualizar(teclas_pressionadas, MUNDO_LARGURA, CHAO_Y, bola=bola,
-                              preparo_ataque=config_preparo_ataque, assist_recepcao=config_assist_recepcao)
-        bola.atualizar(MUNDO_LARGURA, CHAO_Y)
-        bola.colidir_com_rede(REDE_X, REDE_Y, REDE_LARGURA, REDE_ALTURA)
-        atualizar_camera(bola.x, bola.y)
+            if timer_pausa_ponto <= 0:
+                iniciar_saque(proximo_saque_lado)
 
-        desenhar_quadra(camera_x, camera_y)
-        for jogador in time_esquerda:
-            jogador.desenhar(tela, camera_x, camera_y)
-        bola.desenhar(tela, camera_x, camera_y)
-        texto_com_fundo(f"TREINO DE {treino_tipo.upper()}", fonte_media, 15)
-        if treino_feedback:
-            texto_com_fundo(treino_feedback, fonte_grande, 140)
-        desenhar_dica_pausa()
-
-        treino_timer_espera -= 1
-        if treino_timer_espera <= 0:
-            iniciar_rodada_treino(reposicionar_jogador=False)
-
-    # ============ ESTADO: PONTO MARCADO (pausa curta antes do próximo saque) ============
-    elif estado == "ponto_marcado":
-        timer_pausa_ponto -= 1
-        desenhar_quadra(camera_x, camera_y)
-        for jogador in time_esquerda + time_direita:
-            jogador.desenhar(tela, camera_x, camera_y)
-        bola.desenhar(tela, camera_x, camera_y)
-        if modo_treino:
-            texto_com_fundo("TREINO DE SAQUE", fonte_media, 15)
-        else:
-            desenhar_hud_placar()
-        _msg_ponto = ("PONTO! (DUPLO TOQUE)" if ultimo_ponto_foi_duplo_toque
-                      else "PONTO! (BOLA FORA)" if ultimo_ponto_foi_fora
-                      else "PONTO!")
-        texto_com_fundo(_msg_ponto, fonte_grande, 140)
-
-        if timer_pausa_ponto <= 0:
-            iniciar_saque(proximo_saque_lado)
 
     # ============ ESTADO: PAUSADO ============
-    elif estado == "pausado":
+    if estado == "pausado":
         desenhar_quadra(camera_x, camera_y)
         for jogador in time_esquerda + time_direita:
             jogador.desenhar(tela, camera_x, camera_y)
@@ -3698,8 +3813,8 @@ while rodando:
     pygame.display.flip()
     if critico_slowmo_frames > 0 and estado in ("jogando", "treino_espera", "ponto_marcado"):
         critico_slowmo_frames -= 1
-        relogio.tick(22)
+        relogio.tick(11 if CONFIG_FPS == 30 else 22)
     else:
-        relogio.tick(FPS)
+        relogio.tick(CONFIG_FPS)
 
 pygame.quit()
