@@ -313,7 +313,8 @@ PONTOS_POR_SET = 15
 SETS_PARA_VENCER = 2
 config_opcao = 0
 estado_retorno_config = "menu_principal"
-_CONFIG_PATH = os.path.join(_ASSET_BASE, "config.json")
+_CONFIG_DIR = os.environ.get("ANDROID_PRIVATE", _ASSET_BASE) if ANDROID else _ASSET_BASE
+_CONFIG_PATH = os.path.join(_CONFIG_DIR, "config.json")
 
 PRECOS_ACESSORIOS = {
     "joelheira": 30,
@@ -742,12 +743,12 @@ def slot_card_rect(pos):
     return pygame.Rect(cx - 48, cy - 48, 96, 112)
 
 def slots_navegaveis():
-    """Indices de config_slots em ordem visual esquerda -> direita na quadra."""
+    """Indices de config_slots selecionaveis no Android (sem Levantador jogavel)."""
     if modo_evento == "praia_2x2":
-        return [0, 1]  # 2v2 evento: apenas time do jogador (sem Central)
+        return [0]  # 2v2 evento: apenas Ponteiro do jogador (Levantador fica CPU)
     if modo_torneio or modo_evento is not None:
-        return _ORDEM_QUADRA_ESQ[:]
-    return _ORDEM_QUADRA_ESQ + _ORDEM_QUADRA_DIR
+        return [0, 1]  # apenas Ponteiro e Central da esquerda
+    return [0, 1, 4, 3]  # Ponteiro e Central de ambos os lados
 
 _cache_previews = {}
 
