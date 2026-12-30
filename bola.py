@@ -139,7 +139,7 @@ class Bola:
         hw = jogador.hitbox_largura
         hh = jogador.hitbox_altura
         eh_ataque = jogador.pode_tocar and (jogador.tipo_toque_ativo == "ataque" or jogador.atacando) and not jogador.bloqueando
-        EXTENSAO_ATAQUE = 14  # permite alcancar um pouco depois da borda frontal do sprite
+        EXTENSAO_ATAQUE = 32  # coiote de ataque: alcanca uma distancia moderada a frente do personagem
 
         hx_col = hx
         hw_col = hw
@@ -260,9 +260,12 @@ class Bola:
                     else:
                         dist_rede = max(0, jogador.x - (rede_x + REDE_LARGURA_REF))
                     frente_norm = max(0.0, min(1.0, avanco / alcance_frente))
+                    zona_coiote = max(0.0, min(1.0, (avanco - metade_alcance) / max(1.0, EXTENSAO_ATAQUE)))
                     topo_ataque_y = hy - 6
                     altura_norm = max(0.0, min(1.0, (self.y - topo_ataque_y) / max(1.0, centro_corpo_y - topo_ataque_y)))
                     fator_fechado = 0.55 * frente_norm + 0.45 * altura_norm
+                    if dist_rede <= 380 and zona_coiote > 0.0:
+                        fator_fechado = max(fator_fechado, 0.70 + 0.30 * zona_coiote)
                     fator_perto_rede = max(0.0, min(1.0, 1.0 - dist_rede / 240.0))
 
                     vx_longo = min(23.0, 20.5 + dist_rede * 0.006)
@@ -276,10 +279,14 @@ class Bola:
                         fator_fechado *= 0.45
 
                     vel_x_base = vx_longo + (vx_curto - vx_longo) * fator_fechado
+                    if dist_rede <= 380 and zona_coiote > 0.0:
+                        vel_x_base *= (1.0 - 0.28 * zona_coiote)
                     bonus_passada = getattr(jogador, "bonus_passada", 0.0)
                     ataque_mult = getattr(jogador, "ataque_mult", 1.0)
                     vel_x_base *= (1.0 + 0.16 * bonus_passada) * ataque_mult
                     vel_y = vy_longo + (vy_curto - vy_longo) * fator_fechado
+                    if dist_rede <= 380 and zona_coiote > 0.0:
+                        vel_y += 2.2 * zona_coiote * fator_perto_rede
                     if vel_y > 0 and bonus_passada > 0:
                         vel_y *= (1.0 + 0.10 * bonus_passada)
                     if vel_y > 0 and ataque_mult != 1.0:

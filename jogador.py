@@ -221,6 +221,7 @@ class Jogador:
         self._anim_receive_frame = 0
         self._anim_receive_tick  = 0
         self._anim_dive_frame    = 0
+        self._ultimo_quadro      = ("idle", 0, self._virado_direita)
         self._anim_dive_tick     = 0
         self._anim_serve_frame   = 0
         self._anim_serve_tick    = 0
@@ -367,65 +368,96 @@ class Jogador:
                 self.pode_tocar       = False
                 self.tipo_toque_ativo = None
 
+    def obter_sprite_remoto(self, anim, idx, virado_dir):
+        """Retorna um frame especifico para renderizacao espelhada no Cliente LAN."""
+        mapa = {
+            "serve":   (self._frames_serve_dir, self._frames_serve_esq),
+            "pattack": (self._frames_pattack_dir, self._frames_pattack_esq),
+            "dive":    (self._frames_dive_dir, self._frames_dive_esq),
+            "block":   (self._frames_block_dir, self._frames_block_esq),
+            "attack":  (self._frames_attack_dir, self._frames_attack_esq),
+            "set":     (self._frames_set_dir, self._frames_set_esq),
+            "receive": (self._frames_recepcao_dir, self._frames_recepcao_esq),
+            "jump":    (self._frames_jump_dir, self._frames_jump_esq),
+            "run":     (self._frames_run_dir, self._frames_run_esq),
+            "idle":    (self._frames_idle_dir, self._frames_idle_esq),
+        }
+        frames_d, frames_e = mapa.get(anim, (self._frames_idle_dir, self._frames_idle_esq))
+        frames = frames_d if virado_dir else frames_e
+        return frames[max(0, min(idx, len(frames) - 1))]
+
     def _sprite_atual(self):
         """Retorna o sprite correto para o estado e direcao atuais do personagem."""
         d = self._virado_direita
 
-        # Animacao de saque normal (8 frames)
+        # Animacao de saque normal
         if self.sacando_anim:
+            idx = min(self._anim_serve_frame, FRAMES_SERVE - 1)
+            self._ultimo_quadro = ("serve", idx, d)
             frames = self._frames_serve_dir if d else self._frames_serve_esq
-            return frames[min(self._anim_serve_frame, FRAMES_SERVE - 1)]
-
-        # Preparacao para o pulo/ataque (4 frames, trava no ultimo)
-        if self.preparando_pulo and self.no_chao:
-            frames = self._frames_pattack_dir if d else self._frames_pattack_esq
-            return frames[min(self._anim_pattack_frame, FRAMES_PATTACK - 1)]
-
-        # Peixinho / deslize (9 frames)
-        if self.deslizando or self.tempo_recuperacao > 0:
-            idx = self._avancar_trava_ultimo("_anim_dive_frame", "_anim_dive_tick", FRAMES_DIVE, 2)
-            frames = self._frames_dive_dir if self.direcao_peixinho == "direita" else self._frames_dive_esq
             return frames[idx]
 
-        # Bloqueio no ar (11 frames)
+        # Preparacao para o pulo/ataque (trava no ultimo)
+        if self.preparando_pulo and self.no_chao:
+            idx = min(self._anim_pattack_frame, FRAMES_PATTACK - 1)
+            self._ultimo_quadro = ("pattack", idx, d)
+            frames = self._frames_pattack_dir if d else self._frames_pattack_esq
+            return frames[idx]
+
+        # Peixinho / deslize
+        if self.deslizando or self.tempo_recuperacao > 0:
+            idx = self._avancar_trava_ultimo("_anim_dive_frame", "_anim_dive_tick", FRAMES_DIVE, 2)
+            vd = (self.direcao_peixinho == "direita")
+            self._ultimo_quadro = ("dive", idx, vd)
+            frames = self._frames_dive_dir if vd else self._frames_dive_esq
+            return frames[idx]
+
+        # Bloqueio no ar
         if self.bloqueando:
             idx = self._avancar_trava_ultimo("_anim_block_frame", "_anim_block_tick", FRAMES_BLOCK, 2)
+            self._ultimo_quadro = ("block", idx, d)
             frames = self._frames_block_dir if d else self._frames_block_esq
             return frames[idx]
 
-        # Cortada real (15 frames)
+        # Cortada real
         if self.atacando or self.timer_corte > 0:
             idx = self._avancar_trava_ultimo("_anim_attack_frame", "_anim_attack_tick", FRAMES_ATTACK, 1)
+            self._ultimo_quadro = ("attack", idx, d)
             frames = self._frames_attack_dir if d else self._frames_attack_esq
             return frames[idx]
 
-        # Levantamento (13 frames dedicados de set)
+        # Levantamento
         if self.tipo_toque_ativo in ("toque_ar", "toque_alto", "toque_rapido"):
             idx = self._avancar_trava_ultimo("_anim_set_frame", "_anim_set_tick", FRAMES_SET, 2)
+            self._ultimo_quadro = ("set", idx, d)
             frames = self._frames_set_dir if d else self._frames_set_esq
             return frames[idx]
 
-        # Recepcao no chao ou toque com timer visivel (9 frames)
+        # Recepcao no chao ou toque com timer visivel
         if self.timer_toque > 0:
             self.timer_toque -= 1
             idx = self._avancar_trava_ultimo("_anim_receive_frame", "_anim_receive_tick", FRAMES_RECEPCAO, 2)
+            self._ultimo_quadro = ("receive", idx, d)
             frames = self._frames_recepcao_dir if d else self._frames_recepcao_esq
             return frames[idx]
 
-        # Pulo normal (7 frames, trava no ultimo quadro enquanto estiver no ar)
+        # Pulo normal (trava no ultimo quadro enquanto estiver no ar)
         if not self.no_chao:
             idx = self._avancar_trava_ultimo("_anim_jump_frame", "_anim_jump_tick", FRAMES_JUMP, 3)
+            self._ultimo_quadro = ("jump", idx, d)
             frames = self._frames_jump_dir if d else self._frames_jump_esq
             return frames[idx]
 
         # Correndo
         if abs(self.vel_x) > 1:
             self._avancar_run()
+            self._ultimo_quadro = ("run", self._anim_run_frame, d)
             frames = self._frames_run_dir if d else self._frames_run_esq
             return frames[self._anim_run_frame]
 
         # Parado (idle)
         self._avancar_idle()
+        self._ultimo_quadro = ("idle", self._anim_idle_frame, d)
         frames = self._frames_idle_dir if d else self._frames_idle_esq
         return frames[self._anim_idle_frame]
 
